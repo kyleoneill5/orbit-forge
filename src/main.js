@@ -1,10 +1,13 @@
-import { makeBlueprint } from './rockets.js';
+import { makeBlueprint, BLUEPRINTS, blueprintUnlocked } from './rockets.js';
 import { analyze, layout } from './build.js';
-import { getPart } from './parts.js';
+import { getPart, PARTS, partUnlocked, CATEGORIES } from './parts.js';
 import { createSim, launch, step, vehicleReadout, localToWorld } from './sim.js';
 import { guideAscent } from './guidance.js';
 import { fmtMass, fmtDv, fmtDist, fmtSpeed } from './format.js';
 import { fbm } from './noise.js';
+import { loadSave, writeSave, applyOwner, SECRET_IDS, secretOpen } from './save.js';
+import { MISSIONS, missionAvailable } from './missions.js';
+import { sampleHeight } from './terrain.js';
 
 const canvas = document.getElementById('view');
 const ui = document.getElementById('ui');
@@ -23,6 +26,8 @@ const state = {
   moonTaps: 0,
   w: 1,
   h: 1,
+  save: loadSave(),
+  category: 'Command',
 };
 
 function resize() {
@@ -286,22 +291,40 @@ function drawFlightScene() {
   const alt = Math.hypot(v.x, v.y) - body.radius;
   state.cam.x = v.x;
   state.cam.y = v.y;
-  const view = 220 + Math.max(0, alt) * 0.22;
+  const view = 260 + Math.max(0, alt) * 0.28;
   state.cam.zoom = state.w / view;
   fillStars();
-  drawPlanet(body, state.t * 0.02);
-  // Pad slab near the launch angle.
-  const ang = sim.launchAngle || 0.35;
-  const pr = body.radius + 20;
-  const a = worldToScreen(Math.cos(ang - 0.01) * pr, Math.sin(ang - 0.01) * pr);
-  const b = worldToScreen(Math.cos(ang + 0.01) * pr, Math.sin(ang + 0.01) * pr);
-  ctx.strokeStyle = '#c9d2de';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(a.x, a.y);
-  ctx.lineTo(b.x, b.y);
-  ctx.stroke();
+  const horizonPx = body.radius * state.cam.zoom;
+  if (horizonPx < state.w * 6) drawPlanet(body, state.t * 0.02);
+  else drawCloseGround(body, v);
   drawVessel(v);
+}
+
+function drawCloseGround(body, v) {
+  const radial = Math.atan2(v.y, v.x);
+  const steps = 28;
+  const span = (state.w / state.cam.zoom) / body.radius;
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const a = radial - span + (2 * span * i) / steps;
+    const h = sampleHeight(body.terrain, a);
+    const ground = body.radius + (body.ocean && h < 0 ? 0 : Math.max(0, h));
+    const p = worldToScreen(Math.cos(a) * ground, Math.sin(a) * ground);
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  }
+  ctx.lineTo(state.w + 40, state.h + 40);
+  ctx.lineTo(-40, state.h + 40);
+  ctx.closePath();
+  const g = ctx.createLinearGradient(0, state.h * 0.45, 0, state.h);
+  g.addColorStop(0, '#1d4e86');
+  g.addColorStop(0.25, '#1a6b45');
+  g.addColorStop(1, '#0d2a22');
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(190, 230, 255, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
 }
 
 function render() {
@@ -339,9 +362,94 @@ function showTitle() {
     actions.append(b);
   };
   add('Sandbox', true, () => openBuilder(true));
-  add('Career', false, () => openBuilder(false));
-  add('Hangar', false, () => openBuilder(true));
+  add('Career', false, () => showCareer());
+  add('Hangar', false, () => showHangar());
+  const settings = el('button', { html: 'Settings', style: 'grid-column:1 / -1' });
+  settings.addEventListener('click', () => showSettings());
+  actions.append(settings);
   ui.append(moon, wrap, actions);
+}
+
+function showCareer() {
+  state.screen = 'title';
+  ui.innerHTML = '';
+  const panel = el('div', { class: 'builder-top panel scroll', style: 'max-height:78vh;display:block;touch-action:pan-y' });
+  panel.append(el('p', { class: 'sub', html: 'Campaign' }));
+  for (const m of MISSIONS) {
+    const open = missionAvailable(m, state.save);
+    const done = !!state.save.completed[m.id];
+    const b = el('button', {
+      html: `<b>${m.name}</b><small style="display:block;color:#93a0b8">${done ? 'Complete' : open ? m.detail : 'Locked'}</small>`,
+      style: 'width:100%;text-align:left;margin-top:8px',
+    });
+    if (open && !done) b.addEventListener('click', () => openBuilder(false));
+    panel.append(b);
+  }
+  const back = el('button', { html: 'Back', style: 'margin-top:10px' });
+  back.addEventListener('click', showTitle);
+  ui.append(panel, el('div', { class: 'builder-bottom' }, [back]));
+}
+
+const SECRET_COPY = {
+  nova: ['Nova Lance', 'Land on the barge running on fumes.'],
+  leviathan: ['Leviathan', 'Catch the heavy booster three times in a row.'],
+  helios: ['Helios', 'Visit every planet.'],
+  phantom: ['Phantom', 'Finish the campaign.'],
+  hook: ['Gravity Hook', 'A quiet secret on the title screen.'],
+};
+
+function showHangar() {
+  state.screen = 'title';
+  ui.innerHTML = '';
+  const panel = el('div', { class: 'builder-top panel', style: 'max-height:80vh;overflow:auto;touch-action:pan-y' });
+  panel.append(el('p', { class: 'sub', html: 'Secret Hangar' }));
+  for (const id of SECRET_IDS) {
+    const open = secretOpen(state.save, id);
+    const [name, hint] = SECRET_COPY[id];
+    const card = el('div', { class: 'panel', style: `margin-top:8px;${open ? '' : 'filter:brightness(0.35)'}` });
+    card.innerHTML = `<b>${open ? name : 'Unknown hull'}</b><div style="color:#93a0b8;font-size:13px;margin-top:4px">${open ? 'Unlocked. The reveal plays the first time you fly it.' : hint}</div>`;
+    if (open) {
+      const fly = el('button', { class: 'primary', html: 'Fly', style: 'margin-top:8px' });
+      fly.addEventListener('click', () => {
+        state.build = makeBlueprint(id);
+        startFlight();
+      });
+      card.append(fly);
+    }
+    panel.append(card);
+  }
+  const back = el('button', { html: 'Back' });
+  back.addEventListener('click', showTitle);
+  ui.append(panel, el('div', { class: 'builder-bottom' }, [back]));
+}
+
+function showSettings() {
+  state.screen = 'title';
+  ui.innerHTML = '';
+  const panel = el('div', { class: 'builder-top panel stack' });
+  panel.append(el('p', { class: 'sub', html: 'Settings' }));
+  const realistic = el('button', { html: `Realistic landings: ${state.save.settings.realistic ? 'On' : 'Off'}` });
+  realistic.addEventListener('click', () => {
+    state.save.settings.realistic = !state.save.settings.realistic;
+    writeSave(state.save);
+    realistic.textContent = `Realistic landings: ${state.save.settings.realistic ? 'On' : 'Off'}`;
+  });
+  const code = document.createElement('input');
+  code.placeholder = 'Program code';
+  code.setAttribute('aria-label', 'Program code');
+  code.style.cssText = 'min-height:48px;border-radius:12px;border:1px solid rgba(232,238,248,0.14);background:#10141c;color:#e8eef8;padding:0 12px;font:inherit';
+  const unlock = el('button', { html: 'Enter code' });
+  unlock.addEventListener('click', () => {
+    if (code.value.trim() === 'NEILL5') {
+      applyOwner(state.save);
+      writeSave(state.save);
+      unlock.textContent = 'Hangar opened';
+    } else unlock.textContent = 'No match';
+  });
+  panel.append(realistic, code, unlock);
+  const back = el('button', { html: 'Back' });
+  back.addEventListener('click', showTitle);
+  ui.append(panel, el('div', { class: 'builder-bottom' }, [back]));
 }
 
 function openBuilder(sandbox) {
@@ -365,9 +473,13 @@ function openBuilder(sandbox) {
   back.addEventListener('click', showTitle);
   row.append(back, launch);
   const chips = el('div', { class: 'scroll panel', style: 'margin-bottom:8px' });
-  for (const name of ['Gale Nonet', 'Booster tank', 'Grid fin', 'Vacuum bell', 'Fairing']) {
-    chips.append(el('button', { class: 'part-chip', html: `${name}<small>Fleet</small>` }));
+  const gate = { ...state.save, sandbox: !!sandbox };
+  for (const part of PARTS.filter((p) => partUnlocked(p, gate)).slice(0, 18)) {
+    chips.append(el('button', { class: 'part-chip', html: `${part.name}<small>${part.category}</small>` }));
   }
+  void CATEGORIES;
+  void BLUEPRINTS;
+  void blueprintUnlocked;
   bottom.append(chips, row);
   ui.append(top, bottom);
 }
@@ -385,6 +497,23 @@ function startFlight() {
   bottom.innerHTML = `<div class="stick" data-control="stick"><div class="knob"></div></div>
     <button class="stage primary" data-action="stage">STAGE</button>
     <div class="throttle" data-control="throttle"><i></i></div>`;
+  bottom.querySelector('[data-action="stage"]').addEventListener('click', () => state.sim?.commands.push('stage'));
+  const knob = bottom.querySelector('.knob');
+  const stick = bottom.querySelector('.stick');
+  stick.addEventListener('pointerdown', (e) => dragControl(e, stick, (x, y) => {
+    state.auto = false;
+    state.sim.input.stickX = x;
+    state.sim.input.point = null;
+    knob.style.transform = `translate(${x * 28}px, ${y * 28}px)`;
+  }, () => { state.sim.input.stickX = 0; knob.style.transform = ''; }));
+  const handle = bottom.querySelector('.throttle i');
+  const throttle = bottom.querySelector('.throttle');
+  throttle.addEventListener('pointerdown', (e) => dragControl(e, throttle, (_x, y) => {
+    state.auto = false;
+    const t = Math.max(0, Math.min(1, 1 - (y + 1) / 2));
+    state.sim.input.throttle = t;
+    handle.style.bottom = `${10 + t * 130}px`;
+  }));
   const back = el('button', { class: 'ghost', html: 'Hold', style: 'position:absolute;left:16px;top:64px' });
   back.addEventListener('click', () => { state.auto = !state.auto; });
   ui.append(top, bottom);
@@ -399,6 +528,24 @@ function updateReadout() {
     <div><b>${fmtSpeed(r.speed)}</b><span>Speed</span></div>
     <div><b>${Number.isFinite(r.apo) && r.apo > 0 && r.apo < 5e7 ? fmtDist(r.apo) : 'Ballistic'}</b><span>Apo</span></div>
     <div><b>${Math.round((state.sim.input.throttle || 0) * 100)}%</b><span>Throttle</span></div>`;
+}
+
+function dragControl(e, node, move, end) {
+  const rect = node.getBoundingClientRect();
+  const id = e.pointerId;
+  node.setPointerCapture?.(id);
+  const apply = (ev) => {
+    const x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    const y = ((ev.clientY - rect.top) / rect.height) * 2 - 1;
+    move(Math.max(-1, Math.min(1, x)), Math.max(-1, Math.min(1, y)));
+  };
+  apply(e);
+  const mm = (ev) => { if (ev.pointerId === id) apply(ev); };
+  node.addEventListener('pointermove', mm);
+  node.addEventListener('pointerup', () => {
+    node.removeEventListener('pointermove', mm);
+    end?.();
+  }, { once: true });
 }
 
 function frame(now) {
