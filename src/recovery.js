@@ -132,7 +132,10 @@ export function guideRecovery(sim, tgt, v = sim.vessels[sim.active], input = sim
   input.rcs = true; // cold-gas thrusters for the flip
   input.translate = false;
   const point = (ang, thr) => { input.point = ang; input.throttle = clamp(thr, 0, 1); };
-  const retro = Math.atan2(-v.vy, -v.vx);
+  // Retrograde is meaningless when slow or still climbing low down: hold engines-down (nose up) instead,
+  // so a booster dropped early never noses over and has to swing back before it can brake.
+  const spdR = Math.hypot(v.vx, v.vy);
+  const retro = (spdR < 90 || (vr > -40 && alt < 8000)) ? rho : Math.atan2(-v.vy, -v.vx);
   // Ballistic impact estimate, no drag.
   const tFall = (vr + Math.sqrt(Math.max(0, vr * vr + 2 * g * Math.max(0, h)))) / g;
   let pred = err + vt * tFall * (atm.frac > 0.2 ? 0.75 : 0.92);
@@ -198,7 +201,9 @@ export function guideRecovery(sim, tgt, v = sim.vessels[sim.active], input = sim
   // Tower: hold a little above the arms until lined up, then settle in.
   const hT = tgt.kind === 'tower' ? h - 35 * clamp((Math.abs(err) - 4) / 20, 0, 1) : h;
   if (tgt.kind === 'tower' && hT < 10) vdes = clamp(-hT * 0.35, -2.5, 2.5);
-  const vtDes = clamp(-err * (h < 2500 ? 0.25 : 0.12), -150, 150);
+  // Braking curve: never carry more sideways speed than the tilt-limited engines can take off before the target.
+  const aLat = 3;
+  const vtDes = -Math.sign(err) * Math.min(150, Math.sqrt(2 * aLat * Math.abs(err)), Math.abs(err) * (h < 2500 ? 0.25 : 0.12));
   let ay = g + clamp((vdes - vr) * 2.2, -g, aNet);
   let ax = clamp((vtDes - vt) * 1.2, -0.6 * aT2, 0.6 * aT2);
   if (h < 60 && Math.abs(err) < 40) {

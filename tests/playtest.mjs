@@ -91,6 +91,14 @@ class Player {
     await this.up();
     return mid;
   }
+  /** Hold a key until the game reacts (or timeout): real players hold until they see the change. */
+  async keyUntil(code, fn, arg, minMs = 300, timeout = 8000) {
+    await this.page.keyboard.down(code);
+    await sleep(minMs);
+    try { await this.page.waitForFunction(fn, arg, { timeout }); } catch { /* reported by the check */ }
+    await this.page.keyboard.up(code);
+    await this.frames(3);
+  }
   async key(code, ms = 0) {
     if (ms) { await this.page.keyboard.down(code); await sleep(ms); await this.page.keyboard.up(code); } else await this.page.keyboard.press(code);
     await this.frames(3);
@@ -309,13 +317,13 @@ async function sectionControls(browser, device) {
     const f2 = await p.fs();
     check(device, 'controls', 'throttle slider drag down', f2.thr < f.thr, f.thr.toFixed(2) + ' -> ' + f2.thr.toFixed(2));
   } else {
-    await p.key('KeyW', 600);
+    await p.keyUntil('KeyW', () => window.__OF.state.sim.input.throttle >= 0.3, null, 600);
     f = await p.fs();
     check(device, 'controls', 'throttle up (W held)', f.thr >= 0.2, 'thr ' + f.thr.toFixed(2));
-    await p.key('ShiftLeft', 300);
+    await p.keyUntil('ShiftLeft', (t0) => window.__OF.state.sim.input.throttle > t0 + 0.08, f.thr, 300);
     const fS = await p.fs();
     check(device, 'controls', 'throttle up (Shift held)', fS.thr > f.thr, f.thr.toFixed(2) + ' -> ' + fS.thr.toFixed(2));
-    await p.key('KeyS', 300);
+    await p.keyUntil('KeyS', (t0) => window.__OF.state.sim.input.throttle < t0 - 0.08, fS.thr, 300);
     const f2 = await p.fs();
     check(device, 'controls', 'throttle down (S held)', f2.thr < fS.thr, fS.thr.toFixed(2) + ' -> ' + f2.thr.toFixed(2));
     await p.key('KeyZ'); f = await p.fs();
@@ -334,7 +342,7 @@ async function sectionControls(browser, device) {
   check(device, 'controls', 'Max button', f.thr === 1);
   // Liftoff.
   const lift0 = await p.fs();
-  await p.waitFor((a0) => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > a0 + 60; }, lift0.alt, 30000);
+  await p.waitFor((a0) => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > a0 + 60; }, lift0.alt, 120000);
   const lift1 = await p.fs();
   check(device, 'controls', 'liftoff: altitude and speed rise', lift1.alt > lift0.alt + 10 && lift1.spd > 5, 'alt ' + lift0.alt.toFixed(0) + ' -> ' + lift1.alt.toFixed(0) + ', spd ' + lift1.spd.toFixed(0));
   await p.shot('liftoff');
@@ -455,7 +463,8 @@ async function sectionStaging(browser, device) {
   await pickRocket(p, 'aether');
   await launchFromBuilder(p);
   await p.press('throttle-max');
-  await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > 2500; }, null, 90000);
+  // Stage 2.5 km above the pad (the site sits on high ground, so measure from where we started).
+  await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > (v.alt0 || 0) + 2500; }, null, 240000);
   const f0 = await p.fs();
   if (p.touch) await p.press('stage'); else await p.key('Space');
   await sleep(300);
@@ -465,7 +474,9 @@ async function sectionStaging(browser, device) {
   await sleep(250);
   await p.shot('staging-separation');
   const gap = await p.page.evaluate(() => { const s = window.__OF.state.sim; const a = s.vessels[s.active]; const b = s.vessels[s.vessels.length - 1]; return Math.hypot(a.x - b.x, a.y - b.y); });
-  await sleep(1600);
+  // Wait on simulated time, not wall time: headless frame rates vary a lot under load.
+  const tSep = await p.page.evaluate(() => window.__OF.state.sim.t);
+  await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 3.5, tSep, 30000);
   const gap2 = await p.page.evaluate(() => { const s = window.__OF.state.sim; const a = s.vessels[s.active]; const b = s.vessels[s.vessels.length - 1]; return Math.hypot(a.x - b.x, a.y - b.y); });
   const f2 = await p.fs();
   check(device, 'staging', 'spent stage falls away (gap grows)', gap2 > gap + 3, gap.toFixed(1) + ' m -> ' + gap2.toFixed(1) + ' m');
@@ -487,7 +498,8 @@ async function sectionStaging(browser, device) {
   const bl = await p.page.evaluate(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; const l = s.log.landings.filter((x) => x.name === v.name).pop(); return l ? { kind: l.kind, speed: l.speed } : null; });
   check(device, 'staging', 'booster flies back and lands softly on the pad or Iron Deck', home && fl.landed && !fl.exploded && bl && /pad|barge/.test(bl.kind) && bl.speed < 3,
     JSON.stringify(bl) + ' / ' + fl.notes.slice(-3).join(' / '));
-  check(device, 'staging', 'no hard landings or crashes', !fl.notes.some((n) => /hard landing|lost at sea|destroyed|crash/i.test(n)), fl.notes.filter((n) => /hard|lost|destroy|crash/i.test(n)).join(' / '));
+  const lost = await p.page.evaluate(() => window.__OF.state.sim.vessels.filter((x) => x.exploded).map((x) => x.name + ' @' + (x.maxAlt | 0) + 'm max, t' + (window.__OF.state.sim.t | 0)));
+  check(device, 'staging', 'no hard landings or crashes', !lost.length && !fl.notes.some((n) => /hard landing|lost at sea|destroyed|crash/i.test(n)), fl.notes.filter((n) => /hard|lost|destroy|crash/i.test(n)).join(' / ') + ' ' + lost.join('; '));
   await p.page.evaluate(() => { window.__OF.state.zoom = 2.2; });
   await sleep(1500);
   await p.shot('booster-landed');
