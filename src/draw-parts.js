@@ -337,6 +337,9 @@ export function drawPlume(ctx, ew, type, thr, atm, t, seed, opts = {}) {
   if (type === 'fusion') { L = ew * 40 * k; wEnd = ew * 1.3; }
   if (type === 'solid') { L *= 1.25; wEnd *= 1.1; }
   const alphaK = opts.alpha ?? 1;
+  // Envelope opacity: clustered bells share one merged column, so their own envelopes stay thin
+  // (additive blending of nine full envelopes would burn the whole plume to flat white).
+  const envK = alphaK * (opts.env ?? 1);
   const warm = type === 'methalox' ? Math.min(1, atm * 1.6) : 1;
   const blend = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
   const mid = type === 'methalox' ? blend(c.vac, c.mid, warm) : blend(c.vac, c.mid, Math.min(1, atm + 0.35));
@@ -356,8 +359,8 @@ export function drawPlume(ctx, ew, type, thr, atm, t, seed, opts = {}) {
     const bw = ew * (2 + vac * 9);
     const bl = L * 1.05;
     const g = ctx.createRadialGradient(0, -ew * 0.3, ew * 0.2, 0, -bl * 0.35, bl * 0.75);
-    g.addColorStop(0, rgb(mid, 0.22 * vac * thrK * alphaK));
-    g.addColorStop(0.5, rgb(outer, 0.07 * vac * thrK * alphaK));
+    g.addColorStop(0, rgb(mid, 0.22 * vac * thrK * envK));
+    g.addColorStop(0.5, rgb(outer, 0.07 * vac * thrK * envK));
     g.addColorStop(1, rgb(outer, 0));
     ctx.fillStyle = g;
     shape(ew * 1.05, bw, bl, 0.9);
@@ -366,9 +369,9 @@ export function drawPlume(ctx, ew, type, thr, atm, t, seed, opts = {}) {
 
   // Outer flame envelope.
   let g = ctx.createLinearGradient(0, 0, 0, -L);
-  g.addColorStop(0, rgb(mid, 0.75 * alphaK * thrK));
-  g.addColorStop(0.18, rgb(outer, 0.5 * alphaK * thrK));
-  g.addColorStop(0.55, rgb(outer, 0.2 * alphaK * thrK));
+  g.addColorStop(0, rgb(mid, 0.75 * envK * thrK));
+  g.addColorStop(0.18, rgb(outer, 0.5 * envK * thrK));
+  g.addColorStop(0.55, rgb(outer, 0.2 * envK * thrK));
   g.addColorStop(1, rgb(outer, 0));
   ctx.fillStyle = g;
   shape(ew * 0.98, wEnd, L, 0.35);
@@ -377,9 +380,9 @@ export function drawPlume(ctx, ew, type, thr, atm, t, seed, opts = {}) {
   // Inner flame.
   const L2 = L * (0.62 - vac * 0.18);
   g = ctx.createLinearGradient(0, 0, 0, -L2);
-  g.addColorStop(0, rgb(c.core, 0.95 * alphaK));
-  g.addColorStop(0.25, rgb(mid, 0.7 * alphaK * thrK));
-  g.addColorStop(0.7, rgb(outer, 0.25 * alphaK * thrK));
+  g.addColorStop(0, rgb(c.core, 0.95 * Math.min(1, envK * 1.6)));
+  g.addColorStop(0.25, rgb(mid, 0.7 * envK * thrK));
+  g.addColorStop(0.7, rgb(outer, 0.25 * envK * thrK));
   g.addColorStop(1, rgb(outer, 0));
   ctx.fillStyle = g;
   shape(ew * 0.8, ew * (0.55 + vac * 2.2), L2, 0.2);

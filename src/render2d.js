@@ -666,7 +666,7 @@ export function createRenderer(canvas) {
         ctx.setTransform(e.m);
         ctx.translate(b.x, b.y);
         ctx.rotate(gim);
-        drawPlume(ctx, b.ew, type, thr, atm.frac, t, e.p.uid * 7 + b.x, { scale: many ? 0.55 : 1, alpha: many ? 0.7 : 1 });
+        drawPlume(ctx, b.ew, type, thr, atm.frac, t, e.p.uid * 7 + b.x, { scale: many ? 0.55 : 1, alpha: many ? 0.7 : 1, env: many ? 0.3 : lit.length >= 3 ? 0.38 : 1 });
       }
       ctx.setTransform(e.m);
       const glowR = (e.d.w * 3.5 + 6) * (1 + (1 - atm.frac) * 1.5);
