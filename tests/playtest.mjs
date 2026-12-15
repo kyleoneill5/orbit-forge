@@ -354,7 +354,7 @@ async function sectionControls(browser, device) {
     const h = Math.max(...ys) - Math.min(...ys);
     st.zoom = z; st.pan = { x: 0, y: -(h * 0.5) - b };
   }, [zoom, below]);
-  await p.page.evaluate(() => { const st = window.__OF.state; const v = st.sim.vessels[st.sim.active]; const ys = v.parts.filter((q) => !q.gone).map((q) => q.oy); const h = Math.max(...ys) - Math.min(...ys); st.zoom = 1.3; st.pan = { x: 0, y: -h * 0.6 }; });
+  await p.page.evaluate(() => { const st = window.__OF.state; const v = st.sim.vessels[st.sim.active]; const ys = v.parts.filter((q) => !q.gone).map((q) => q.oy); const h = Math.max(...ys) - Math.min(...ys); st.zoom = 1.6; st.pan = { x: 0, y: -h * 0.3 }; });
   await p.frames(4); await sleep(400);
   await p.shot('liftoff-plume');
   await frameEngines(0.32, 3);
@@ -714,9 +714,10 @@ async function sectionSecrets(browser, device) {
       f = await p.fs();
       await p.shot('secret-leviathan');
       // Measure over 8 s of game time (wall time varies with load).
-      const a0 = f.alt; await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 8, f.t, 90000); f = await p.fs();
-      ok = f.lit.filter((x) => x === 'engine-ring').length === 6 && f.alt > a0 + 50 && !f.exploded;
-      detail = f.lit.length + ' ring clusters lit, alt ' + a0.toFixed(0) + ' -> ' + f.alt.toFixed(0);
+      // Software-GL mobile runs can be slower than 0.1 s of game time per real second, so allow plenty of wall time.
+      const a0 = f.alt; const t0 = f.t; await p.waitFor((t) => window.__OF.state.sim.t > t + 8, t0, 300000); f = await p.fs();
+      ok = f.lit.filter((x) => x === 'engine-ring').length === 6 && f.t - t0 >= 8 && f.alt > a0 + 50 && !f.exploded;
+      detail = f.lit.length + ' ring clusters lit, alt ' + a0.toFixed(0) + ' -> ' + f.alt.toFixed(0) + ' m over ' + (f.t - t0).toFixed(1) + ' s game time';
     } else if (id === 'helios') {
       const apo0 = f.apo;
       await p.press('sail');
