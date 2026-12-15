@@ -714,9 +714,10 @@ async function sectionSecrets(browser, device) {
       f = await p.fs();
       await p.shot('secret-leviathan');
       // Measure over 8 s of game time (wall time varies with load).
-      const a0 = f.alt; await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 8, f.t, 90000); f = await p.fs();
-      ok = f.lit.filter((x) => x === 'engine-ring').length === 6 && f.alt > a0 + 50 && !f.exploded;
-      detail = f.lit.length + ' ring clusters lit, alt ' + a0.toFixed(0) + ' -> ' + f.alt.toFixed(0);
+      // Software-GL mobile runs can be slower than 0.1 s of game time per real second, so allow plenty of wall time.
+      const a0 = f.alt; const t0 = f.t; await p.waitFor((t) => window.__OF.state.sim.t > t + 8, t0, 300000); f = await p.fs();
+      ok = f.lit.filter((x) => x === 'engine-ring').length === 6 && f.t - t0 >= 8 && f.alt > a0 + 50 && !f.exploded;
+      detail = f.lit.length + ' ring clusters lit, alt ' + a0.toFixed(0) + ' -> ' + f.alt.toFixed(0) + ' m over ' + (f.t - t0).toFixed(1) + ' s game time';
     } else if (id === 'helios') {
       const apo0 = f.apo;
       await p.press('sail');
