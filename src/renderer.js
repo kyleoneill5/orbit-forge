@@ -62,18 +62,18 @@ void main() {
   float glow = 0.0;
 
   if (uMode == 1) {
-    float bay = 0.012 + 0.01 * noise(w * 0.02);
-    col = vec3(bay);
-    if (w.y < 2.0) {
-      float concrete = noise(w * 0.08);
-      col = vec3(0.09, 0.09, 0.095) * (0.75 + 0.35 * concrete);
-      col += vec3(0.04, 0.045, 0.05) * exp(-abs(w.x) * 0.01);
-    }
-    float lamp = exp(-pow(w.x * 0.03, 2.0)) * smoothstep(-2.0, 30.0, w.y) * exp(-w.y * 0.004);
-    col += vec3(1.0, 0.93, 0.82) * lamp * 0.22;
-    float seam = smoothstep(0.04, 0.0, abs(fract(w.x * 0.15) - 0.5) - 0.48);
-    if (w.y < 2.0) col *= 1.0 - seam * 0.25;
-    frag = vec4(col, 1.0);
+    float ny = w.y;
+    vec3 wall = mix(vec3(0.11, 0.12, 0.15), vec3(0.22, 0.23, 0.27), smoothstep(30.0, -20.0, ny));
+    wall += vec3(0.02, 0.02, 0.025) * noise(w * 0.05);
+    float lamp = exp(-pow(w.x * 0.035, 2.0)) * exp(-abs(ny) * 0.012);
+    wall += vec3(0.34, 0.32, 0.28) * lamp;
+    float floorMask = smoothstep(uAlt + 10.0, uAlt, ny);
+    float grit = noise(w * vec2(0.55, 0.2));
+    float seam = smoothstep(0.06, 0.0, abs(fract(w.x * 0.22) - 0.5) - 0.46);
+    vec3 floor = vec3(0.34, 0.35, 0.37) * (0.82 + 0.28 * grit);
+    floor *= 1.0 - seam * 0.3;
+    wall = mix(wall, floor, floorMask);
+    frag = vec4(wall, 1.0);
     return;
   }
 
@@ -271,14 +271,23 @@ float noise(vec2 p){
   return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), u.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), u.x), u.y);
 }
 void main() {
+  if (vPack.x > 0.48 && vPack.x < 0.62) {
+    float n = noise(vUv * vec2(22.0, 9.0));
+    float seam = smoothstep(0.035, 0.0, abs(fract(vUv.x * 5.0) - 0.5) - 0.47);
+    float joint = smoothstep(0.02, 0.0, abs(fract(vUv.y * 3.0) - 0.5) - 0.48);
+    vec3 conc = vCol * (0.72 + 0.4 * n);
+    conc *= 1.0 - seam * 0.28 - joint * 0.18;
+    frag = vec4(conc * (0.62 + 0.38 * vUv.y), 1.0);
+    return;
+  }
   if (vPack.x > 0.93) {
     vec2 uv = vUv - 0.5;
     float d = length(uv);
     float n = noise(vUv * vec2(5.0, 4.0) + vPack.y * 17.0);
     float n2 = noise(vUv * vec2(11.0, 9.0) - vPack.y * 9.0);
-    float puff = smoothstep(0.52, 0.08, d + (0.5 - n) * 0.22);
-    float alpha = puff * vPack.z * (0.65 + 0.35 * n2);
-    vec3 warm = mix(vCol, vec3(1.0, 0.62, 0.28), (1.0 - smoothstep(0.0, 0.45, d)) * 0.55);
+    float puff = smoothstep(0.58, 0.0, d + (0.5 - n) * 0.32);
+    float alpha = puff * vPack.z * (0.45 + 0.55 * n2);
+    vec3 warm = vCol * mix(0.42, 1.0, smoothstep(0.05, 0.72, vUv.y));
     frag = vec4(warm, alpha);
     return;
   }
@@ -648,10 +657,18 @@ export function createRenderer(canvas) {
     return [Math.cos(a) * r, Math.sin(a) * r];
   }
 
-  function spawnSmoke(x, y, vx, vy, life, size, color) {
+  function spawnSmoke(x, y, vx, vy, life, size, color, extra = null) {
     if (smoke.length > maxSmoke) smoke.shift();
     const col = color === true || color == null ? [0.9, 0.86, 0.78] : color === false ? [0.42, 0.36, 0.3] : color;
-    smoke.push({ x, y, vx, vy, life, max: life, size, col, grow: 1.6 + Math.random() * 2.2, seed: Math.random() });
+    smoke.push({
+      x, y, vx, vy, life, max: life, size, col,
+      fade: extra?.fade || null,
+      ux: extra?.ux || 0,
+      uy: extra?.uy || 0,
+      rise: extra?.rise || 0,
+      grow: extra?.grow ?? (1.4 + Math.random() * 2),
+      seed: Math.random(),
+    });
   }
 
   function burst(x, y, n, speed, life, size, col) {
@@ -682,11 +699,15 @@ export function createRenderer(canvas) {
     for (let i = smoke.length - 1; i >= 0; i--) {
       const p = smoke[i];
       p.life -= dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vx *= 0.985;
-      p.vy *= 0.985;
+      const age = 1 - Math.max(p.life, 0) / p.max;
+      p.x += p.vx * dt + (p.ux || 0) * (p.rise || 0) * age * dt;
+      p.y += p.vy * dt + (p.uy || 0) * (p.rise || 0) * age * dt;
+      p.vx *= 0.99;
+      p.vy *= 0.99;
       p.size += dt * (p.grow || 2.5);
+      if (p.fade) {
+        p.draw = p.col.map((c, i) => c + (p.fade[i] - c) * age);
+      }
       if (p.life <= 0) smoke.splice(i, 1);
     }
   }
@@ -761,7 +782,7 @@ export function createRenderer(canvas) {
         toClip(p.x - s, p.y - s), toClip(p.x + s, p.y - s),
         toClip(p.x + s, p.y + s), toClip(p.x - s, p.y + s),
       ];
-      const col = p.col || [0.8, 0.8, 0.8];
+      const col = p.draw || p.col || [0.8, 0.8, 0.8];
       sm = quad(tmp, sm, clip, [[0, 0], [1, 0], [1, 1], [0, 1]], col, [0.97, p.seed || 0, a * 0.62]);
     }
     if (sm) {
@@ -822,11 +843,14 @@ export function createRenderer(canvas) {
         maxX = Math.max(maxX, p.wx + d.w / 2);
       }
       const height = Math.max(10, maxY - minY);
-      cam.zoom = Math.min(cssH * 0.62 / height, cssW * 0.7 / Math.max(8, maxX - minX));
+      const marginTop = cssH * 0.14;
+      const marginBottom = cssH * 0.4;
+      const usable = Math.max(120, cssH - marginTop - marginBottom);
+      cam.zoom = Math.min(usable / height, cssW * 0.62 / Math.max(8, maxX - minX));
       cam.x = (minX + maxX) / 2;
-      cam.y = (minY + maxY) / 2;
+      cam.y = minY - (marginBottom - cssH * 0.5) / cam.zoom;
       cam.roll = 0;
-      cam.alt = 0;
+      cam.alt = minY - 1.2;
       cam.shiftY = 0;
       return;
     }
@@ -946,12 +970,12 @@ export function createRenderer(canvas) {
     for (const pad of pads) {
       if (pad.body !== body.id) continue;
       const deck = pad.deck || 1;
-      const slab = (tang0, tang1, out0, out1, col) => {
+      const slab = (tang0, tang1, out0, out1, col, concrete = false) => {
         const p0 = surfPoint(body, pad.angle, out0, tang0);
         const p1 = surfPoint(body, pad.angle, out0, tang1);
         const p2 = surfPoint(body, pad.angle, out1, tang1);
         const p3 = surfPoint(body, pad.angle, out1, tang0);
-        emit('sprite', [p0, p1, p2, p3].map((p) => toClip(p[0], p[1])), [[0, 0], [1, 0], [1, 1], [0, 1]], col, [0.42, 0, 0]);
+        emit('sprite', [p0, p1, p2, p3].map((p) => toClip(p[0], p[1])), [[0, 0], [1, 0], [1, 1], [0, 1]], col, [concrete ? 0.55 : 0.32, 0, 0]);
       };
       if (pad.kind === 'barge') {
         slab(-26, 26, deck, deck + 4, [0.55, 0.2, 0.14]);
@@ -964,8 +988,17 @@ export function createRenderer(canvas) {
         slab(10, 26, 78, 82, [0.84, 0.86, 0.9]);
         slab(-18, 12, 78, 82, [0.84, 0.86, 0.9]);
       } else {
-        slab(-80, 80, 0, 2.2, [0.58, 0.59, 0.62]);
-        slab(-12, 12, 0, 0.8, [0.03, 0.03, 0.035]);
+        slab(-150, 150, -16, 0.3, [0.46, 0.47, 0.49], true);
+        slab(-88, 88, 0.3, 3.2, [0.72, 0.73, 0.75], true);
+        slab(-16, 16, 0.5, 1.3, [0.07, 0.05, 0.04], true);
+        const glow = (tang0, tang1) => {
+          const p0 = surfPoint(body, pad.angle, 0.3, tang0);
+          const p1 = surfPoint(body, pad.angle, 0.3, tang1);
+          const p2 = surfPoint(body, pad.angle, 2.4, tang1);
+          const p3 = surfPoint(body, pad.angle, 2.4, tang0);
+          emit('plume', [p0, p1, p2, p3].map((p) => toClip(p[0], p[1])), [[0, 0], [1, 0], [1, 1], [0, 1]], [1, 0.42, 0.06], [0, 1, 0.85]);
+        };
+        glow(-14, 14);
         slab(-36, -31, 0, 86, [0.16, 0.18, 0.22]);
         slab(-40, -27, 82, 86, [0.28, 0.3, 0.34]);
         for (let y = 6; y < 82; y += 10) slab(-39, -28, y, y + 0.7, [0.22, 0.24, 0.28]);
@@ -1034,21 +1067,28 @@ export function createRenderer(canvas) {
       if (v === sim.vessels[sim.active] && throttle > 0.35) {
         const sx = -Math.sin(radial);
         const sy = Math.cos(radial);
-        const count = quality === 'low' ? 3 : 14;
-        if (alt < 350 && (climb > 2 || alt < 80)) {
-          for (let k = 0; k < count; k++) {
-            const spread = (Math.random() - 0.5) * 2.4;
-            const along = (Math.random() - 0.5) * 1.6;
-            const ground = body.radius + 2 + Math.random() * 3;
-            spawnSmoke(
-              Math.cos(radial) * ground + sx * spread * 16 + upx * along * 4,
-              Math.sin(radial) * ground + sy * spread * 16 + upy * along * 4,
-              sx * spread * (10 + Math.random() * 16) + upx * (Math.random() * 4),
-              sy * spread * (10 + Math.random() * 16) + upy * (Math.random() * 4),
-              1.8 + Math.random() * 1.8,
-              2.2 + Math.random() * 5.5,
-              Math.random() < 0.45 ? [1, 0.78, 0.48] : [0.82, 0.86, 0.9],
-            );
+        const count = quality === 'low' ? 1 : 2;
+        if (alt < 400 && (climb > 1 || alt < 90)) {
+          const layers = [
+            { n: 5, col: [1, 0.48, 0.1], fade: [1, 0.62, 0.22], speed: 7, life: 1.1, size: 1.8, rise: 6 },
+            { n: 7, col: [0.95, 0.72, 0.38], fade: [0.78, 0.8, 0.82], speed: 14, life: 1.8, size: 3.4, rise: 8 },
+            { n: 6, col: [0.7, 0.73, 0.76], fade: [0.5, 0.53, 0.56], speed: 20, life: 2.6, size: 5.2, rise: 5 },
+          ];
+          for (const layer of layers) {
+            for (let k = 0; k < layer.n * count; k++) {
+              const spread = (Math.random() - 0.5) * 2;
+              const ground = body.radius + 1.2 + Math.random() * 2.5;
+              spawnSmoke(
+                Math.cos(radial) * ground + sx * spread * (8 + layer.size),
+                Math.sin(radial) * ground + sy * spread * (8 + layer.size),
+                sx * spread * layer.speed + upx * (Math.random() * 2),
+                sy * spread * layer.speed + upy * (Math.random() * 2),
+                layer.life * (0.75 + Math.random() * 0.4),
+                layer.size * (0.7 + Math.random() * 0.6),
+                layer.col,
+                { fade: layer.fade, ux: upx, uy: upy, rise: layer.rise, grow: 1.2 + Math.random() },
+              );
+            }
           }
         } else if (alt < 45) {
           for (let k = 0; k < count; k++) {
@@ -1085,23 +1125,20 @@ export function createRenderer(canvas) {
 
   function drawBuild(build, sc) {
     layout(build);
-    for (const p of build.parts) {
+    const ordered = [...build.parts].sort((a, b) => Math.abs(b.wx) - Math.abs(a.wx));
+    for (const p of ordered) {
       const d = getPart(p.defId);
-      const x = p.wx; const y = p.wy;
-      const w = d.w; const h = d.h;
-      const pts = [
-        toClip(x - w / 2, y - h / 2), toClip(x + w / 2, y - h / 2),
-        toClip(x + w / 2, y + h / 2), toClip(x - w / 2, y + h / 2),
-      ];
-      sc = quad(spriteData, sc, pts, [[0, 0], [1, 0], [1, 1], [0, 1]], metalColor(d), [d.engine ? 0.32 : 0.16, d.engine ? 0.15 : 0, 0]);
-      // Soft reflection on the bay floor.
-      const ptsR = pts.map((pt, i) => {
-        const worldY = i < 2 ? y - h / 2 : y + h / 2;
-        const mirror = -Math.abs(worldY) - 2;
-        const worldX = i === 1 || i === 2 ? x + w / 2 : x - w / 2;
-        return toClip(worldX, mirror);
-      });
-      sc = quad(spriteData, sc, ptsR, [[0, 1], [1, 1], [1, 0], [0, 0]], metalColor(d).map((v) => v * 0.18), [0.9, 0, 0]);
+      const rot = p.wrot || 0;
+      const c = Math.cos(rot);
+      const s = Math.sin(rot);
+      const hw = d.w / 2;
+      const hh = d.h / 2;
+      const flare = d.engine ? 1.4 : 1;
+      const corners = [[-hw * flare, -hh], [hw * flare, -hh], [hw, hh], [-hw, hh]].map(([lx, ly]) => (
+        toClip(p.wx + lx * c - ly * s, p.wy + lx * s + ly * c)
+      ));
+      const rough = d.engine ? 0.2 : 0.12;
+      sc = quad(spriteData, sc, corners, [[0, 0], [1, 0], [1, 1], [0, 1]], metalColor(d), [rough, 0.08, 0]);
     }
     return sc;
   }

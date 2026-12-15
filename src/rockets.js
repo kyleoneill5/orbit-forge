@@ -40,7 +40,6 @@ export function buildAether(crew = false) {
   k.below('engine-nonet');
   k.sides(tank, 'gridfin');
   k.pair(tank, 'leg-h', 0, 'right2', 'left2');
-  k.pair(tank, 'leg-h', 0, 'right2', 'left2');
   k.pair(tank, 'rcs-h', 0, 'right', 'left');
   const build = finish(k, 'aether', 'meridian');
   build.badge = 'Nine-engine reusable booster';
