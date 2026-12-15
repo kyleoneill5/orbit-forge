@@ -613,7 +613,10 @@ function explode(sim, v, reason) {
 
 function canRails(sim) {
   if (sim.warp < 5) return false;
+  // A flight computer at work (ascent autopilot or a booster landing) needs real physics.
+  if (sim.holdRails) return false;
   for (const v of sim.vessels) {
+    if (v.autoAscent && !v.exploded) return false;
     if (v.exploded || v.landed || v.dockedTo) continue;
     if ((v.throttle || 0) > 0.02 && v === activeVessel(sim) && sim.input.throttle > 0.02) return false;
     if (v.pending) return false;
@@ -775,6 +778,7 @@ function integrateVessel(sim, v, dt, isActive) {
     if (!(v.maxAlt >= altNow)) v.maxAlt = altNow;
     if (v.alt0 == null) v.alt0 = altNow;
     if (altNow - v.alt0 > 80) v.flew = true;
+    if (v.landLogged && altNow - (v.landAlt || 0) > 300) v.landLogged = false; // took off again
   }
   const r = Math.hypot(v.x, v.y) || 1;
   const alt = r - body.radius;
@@ -1031,7 +1035,8 @@ function collide(sim, v, body, props) {
       const tang = pad ? wrapPi(ang - pad.angle) * body.radius : 0;
       const fuelCap = v.parts.reduce((a, p) => a + (p.fuelMax || 0), 0);
       const fuel = v.parts.reduce((a, p) => a + (p.fuel || 0), 0);
-      if (v.flew) sim.log.landings.push({
+      const firstTouch = v.flew && !v.landLogged;
+      if (firstTouch) sim.log.landings.push({
         body: body.id,
         speed: Math.abs(vn),
         upright,
@@ -1042,7 +1047,9 @@ function collide(sim, v, body, props) {
         profile: v.profile,
         name: v.name,
       });
-      if (v.flew) {
+      if (firstTouch) {
+        v.landLogged = true;
+        v.landAlt = Math.hypot(v.x, v.y) - body.radius;
         sim.fx.push({ type: 'land', x: v.x, y: v.y, soi: v.soi, kind, r: groundR });
         note(sim, kind === 'barge' ? 'Landed on the Iron Deck' : kind === 'pad' ? 'Landed at the zone' : `Landed on ${body.name}`);
       }

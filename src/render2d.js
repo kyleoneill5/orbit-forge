@@ -137,7 +137,7 @@ export function createRenderer(canvas) {
   const icons = new Map();
   const particles = [];
   const debris = [];
-  const MAXP = 900;
+  const MAXP = 620;
   let quality = 'high';
   const sprites = {
     steam: [0, 1, 2, 3].map((k) => makePuff([250, 250, 252], [150, 156, 166], k + 1)),

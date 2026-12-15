@@ -793,6 +793,7 @@ function frame(now) {
         if (v.landed || v.caught || v.exploded) { state.recover = false; sim.input.throttle = 0; }
       }
       updateRecoveries(sim);
+      sim.holdRails = !!(state.auto || state.recover);
       step(sim, dt);
       if (sim.vessels.length > n0) {
         const back = armRecovery(sim, sim.vessels.slice(n0));

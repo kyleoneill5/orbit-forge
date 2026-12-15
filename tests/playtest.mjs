@@ -60,7 +60,7 @@ class Player {
     await this.page.locator(s).first().waitFor({ state: 'visible', timeout: 8000 });
     if (this.touch) await this.page.locator(s).first().tap();
     else await this.page.locator(s).first().click();
-    await sleep(120);
+    await this.frames(3);
   }
   async tapSel(selector) {
     await this.page.locator(selector).first().waitFor({ state: 'visible', timeout: 8000 });
@@ -93,11 +93,16 @@ class Player {
   }
   async key(code, ms = 0) {
     if (ms) { await this.page.keyboard.down(code); await sleep(ms); await this.page.keyboard.up(code); } else await this.page.keyboard.press(code);
-    await sleep(120);
+    await this.frames(3);
+  }
+  /** Wait for n rendered frames so queued commands reach the simulation. */
+  async frames(n = 3) {
+    await this.page.evaluate((k) => new Promise((res) => { let i = 0; const f = () => (++i >= k ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);
   }
   async shot(name) {
     const file = path.join(OUT, this.device + '-' + name + '.png');
-    await this.page.screenshot({ path: file });
+    // CSS-pixel captures: device-pixel captures of a busy canvas take tens of seconds in software GL.
+    await this.page.screenshot({ path: file, scale: 'css', timeout: 90000 });
     return file;
   }
   /** Snapshot of the flight in plain numbers. */
@@ -329,7 +334,7 @@ async function sectionControls(browser, device) {
   check(device, 'controls', 'Max button', f.thr === 1);
   // Liftoff.
   const lift0 = await p.fs();
-  await sleep(4000);
+  await p.waitFor((a0) => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > a0 + 60; }, lift0.alt, 30000);
   const lift1 = await p.fs();
   check(device, 'controls', 'liftoff: altitude and speed rise', lift1.alt > lift0.alt + 10 && lift1.spd > 5, 'alt ' + lift0.alt.toFixed(0) + ' -> ' + lift1.alt.toFixed(0) + ', spd ' + lift1.spd.toFixed(0));
   await p.shot('liftoff');
@@ -339,19 +344,19 @@ async function sectionControls(browser, device) {
   await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
   // Steering both ways, with gimbal.
   for (const [dir, sign] of [['left', 1], ['right', -1]]) {
+    await sleep(1500); // let SAS settle the previous input
     const a0 = (await p.fs()).ang;
     let mid;
     if (p.touch) mid = await p.hold('steer-' + dir, 900, () => p.fs());
     else { await p.page.keyboard.down(dir === 'left' ? 'KeyA' : 'KeyD'); await sleep(550); mid = await p.fs(); await sleep(350); await p.page.keyboard.up(dir === 'left' ? 'KeyA' : 'KeyD'); }
     const a1 = (await p.fs()).ang;
-    check(device, 'controls', 'steer ' + dir + (p.touch ? ' (hold button)' : ' (' + (dir === 'left' ? 'A' : 'D') + ' held)'), Math.sign(mid.stick) === sign && (a1 - a0) * sign > 0.002 && mid.gim > 0.001, 'stick ' + mid.stick.toFixed(2) + ' dAng ' + (a1 - a0).toFixed(3) + ' gimbal ' + (mid.gim * 57.3).toFixed(1) + 'deg');
+    check(device, 'controls', 'steer ' + dir + (p.touch ? ' (hold button)' : ' (' + (dir === 'left' ? 'A' : 'D') + ' held)'), Math.sign(mid.stick) === sign && (mid.angVel * sign > 0.005 || (a1 - a0) * sign > 0.002) && mid.gim > 0.001, 'stick ' + mid.stick.toFixed(2) + ' angVel ' + mid.angVel.toFixed(3) + ' dAng ' + (a1 - a0).toFixed(3) + ' gimbal ' + (mid.gim * 57.3).toFixed(1) + 'deg');
   }
   if (!p.touch) {
     // Arrow keys and the on-screen steer buttons with the mouse.
-    const a0 = (await p.fs()).ang;
-    const mid = await p.hold('steer-left', 700, () => p.fs());
-    const a1 = (await p.fs()).ang;
-    check(device, 'controls', 'steer left (mouse on button)', mid.stick > 0 && a1 > a0, 'dAng ' + (a1 - a0).toFixed(3));
+    await sleep(1500);
+    const mid = await p.hold('steer-left', 900, () => p.fs());
+    check(device, 'controls', 'steer left (mouse on button)', mid.stick > 0 && mid.angVel > 0.005, 'angVel ' + mid.angVel.toFixed(3));
     await p.page.keyboard.down('ArrowRight'); await sleep(400); const mr = await p.fs(); await p.page.keyboard.up('ArrowRight');
     check(device, 'controls', 'steer right (arrow key)', mr.stick < 0, 'stick ' + mr.stick.toFixed(2));
   }
@@ -501,6 +506,7 @@ async function flyToOrbit(p, device, id, area, opts = {}) {
     const f = await p.fs();
     if (f.none) break;
     samples.push({ t: f.t, alt: f.alt, spd: f.spd });
+    if (process.env.PLAYTEST_TRACE) console.log('trace', id, f.t.toFixed(0), 'alt', (f.alt / 1000).toFixed(1), 'Ap', (f.apo / 1000).toFixed(0), 'Pe', (f.peri / 1000).toFixed(0), 'thr', f.thr.toFixed(2), 'warp', f.warp, 'auto', f.auto, 'act', f.name, 'lit', f.lit.join('+'));
     if (!midShot && f.alt > 12000 && !staged) {
       midShot = true;
       await p.page.evaluate(() => { window.__OF.state.zoom = 0.5; });

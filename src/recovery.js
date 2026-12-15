@@ -360,8 +360,9 @@ export function guideAuto(sim, opt = {}) {
     return { done: false, info, phase: 'coast' };
   }
   // Phase C: circularise along the horizon, pitching to hold vertical speed near zero.
-  input.point = rho + Math.PI / 2 - clamp(-vr * 0.012, -0.35, 0.35);
-  input.throttle = clamp((vCirc * 1.02 - vt) / 40, 0.1, 1);
+  // Past apoapsis and falling: lean up hard so the burn stops the descent instead of pumping the apoapsis.
+  input.point = rho + Math.PI / 2 - clamp(-vr * 0.012, -0.35, vt > vCirc ? 1.1 : 0.35);
+  input.throttle = clamp(Math.max((vCirc * 1.02 - vt) / 40, -vr / 60), 0.1, 1);
   return { done: false, info, phase: 'circularize' };
 }
 
