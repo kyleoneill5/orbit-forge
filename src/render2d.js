@@ -1,4 +1,176 @@
-[... earlier output omitted: 173 lines, 7759 characters dropped from the start ...]
+/**
+ * Orbit Forge renderer (Canvas 2D). Photographic-leaning look: lit metal, real engine bells,
+ * layered additive exhaust with shock diamonds, volumetric steam/smoke, sky scattering,
+ * textured planets, pads, the drone ship and the catch tower.
+ */
+import { getPart, PARTS } from './parts.js';
+import { layout } from './build.js';
+import { atmosphere } from './physics.js';
+import { sampleHeight } from './terrain.js';
+import { worldPlatforms, localToWorld } from './sim.js';
+import { bodyLocalState } from './solar.js';
+import { drawPart, drawEngine, drawPlume, drawGlow, partLayer, rgb, cylGrad } from './draw-parts.js';
+import { fmtDist } from './format.js';
+
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+function hash(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123; return x - Math.floor(x); }
+function hash2(x, y) { const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return v - Math.floor(v); }
+function vnoise(x, y) {
+  const xi = Math.floor(x); const yi = Math.floor(y);
+  const xf = x - xi; const yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf); const v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi); const b = hash2(xi + 1, yi); const c = hash2(xi, yi + 1); const d = hash2(xi + 1, yi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm2(x, y, o = 5) { let s = 0; let a = 0.5; let f = 1; let n = 0; for (let i = 0; i < o; i++) { s += a * vnoise(x * f, y * f); n += a; a *= 0.5; f *= 2.03; } return s / n; }
+
+function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+// —— Planet textures ——
+const discCache = new Map();
+function planetDisc(body, size = 640) {
+  const key = body.id + size;
+  if (discCache.has(key)) return discCache.get(key);
+  const c = mk(size, size);
+  const g = c.getContext('2d');
+  const img = g.createImageData(size, size);
+  const A = (body.colorA || [0.5, 0.5, 0.5]).map((x) => x * 255);
+  const B = (body.colorB || [0.3, 0.3, 0.3]).map((x) => x * 255);
+  const kind = body.kind;
+  const half = size / 2;
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      const x = (px - half) / half;
+      const y = (py - half) / half;
+      const rr = x * x + y * y;
+      const i = (py * size + px) * 4;
+      if (rr > 1) { img.data[i + 3] = 0; continue; }
+      const z = Math.sqrt(1 - rr);
+      const lon = Math.atan2(x, z);
+      const lat = Math.asin(clamp(y, -1, 1));
+      const u = lon * 1.6;
+      const v = lat * 1.6;
+      let col;
+      if (kind === 'earth') {
+        const n = fbm2(u * 1.8 + 3, v * 1.8 + 7, 6);
+        const land = n > 0.53;
+        const ice = Math.abs(lat) > 1.2 + (fbm2(u * 4, v * 4, 3) - 0.5) * 0.25;
+        if (ice) col = [232, 238, 244];
+        else if (land) {
+          const dry = fbm2(u * 3 + 11, v * 3, 4);
+          const m = clamp((n - 0.53) * 9, 0, 1);
+          col = dry > 0.55 ? mix([150, 128, 88], [186, 160, 110], m) : mix([54, 84, 44], [92, 104, 60], m);
+          col = mix(col, [120, 110, 90], clamp((n - 0.66) * 6, 0, 1));
+        } else {
+          const deep = clamp((0.53 - n) * 5, 0, 1);
+          col = mix([34, 92, 140], [10, 38, 82], deep);
+        }
+        const cl = fbm2(u * 2.6 + 50, v * 3.4 + 20, 6);
+        const cloud = clamp((cl - 0.5) * 3.2, 0, 1) * 0.92;
+        col = mix(col, [246, 248, 252], cloud);
+      } else if (kind === 'moon' || kind === 'mercury' || kind === 'rock' || kind === 'tiny') {
+        const n = fbm2(u * 3 + 1, v * 3 + 2, 6);
+        const crater = Math.pow(Math.max(0, Math.sin(fbm2(u * 9, v * 9, 3) * 30)), 18);
+        const mare = clamp((fbm2(u * 1.3 + 9, v * 1.3, 4) - 0.55) * 4, 0, 1);
+        col = mix(mix(A, B, n), mix(A, B, 1) .map((q) => q * 0.7), mare * 0.8);
+        col = col.map((q) => q * (1 - crater * 0.25));
+      } else if (kind === 'mars') {
+        const n = fbm2(u * 2.4 + 4, v * 2.4, 6);
+        col = mix([196, 108, 60], [120, 60, 36], clamp((n - 0.4) * 2.2, 0, 1));
+        if (Math.abs(lat) > 1.3) col = mix(col, [236, 230, 224], 0.85);
+      } else if (kind === 'gas' || kind === 'ice') {
+        const band = Math.sin(lat * 14 + fbm2(u * 2, v * 6, 4) * 5);
+        col = mix(A, B, 0.5 + band * 0.35);
+      } else if (kind === 'venus') {
+        const n = fbm2(u * 1.5, v * 4 + 3, 5);
+        col = mix(A, B, n);
+      } else {
+        const n = fbm2(u * 2.5, v * 2.5, 5);
+        col = mix(A, B, n);
+      }
+      const limb = 0.55 + 0.45 * Math.pow(z, 0.5);
+      img.data[i] = col[0] * limb; img.data[i + 1] = col[1] * limb; img.data[i + 2] = col[2] * limb; img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  discCache.set(key, c);
+  return c;
+}
+
+// —— Puff sprites (volumetric-looking smoke/steam) ——
+function makePuff(light, dark, seed, soft = 1) {
+  const S = 128;
+  const c = mk(S, S);
+  const g = c.getContext('2d');
+  const blobs = 9;
+  for (let k = 0; k < blobs; k++) {
+    const a = hash(seed * 31 + k) * TAU;
+    const r = (k === 0 ? 0 : 0.18 + hash(seed * 7 + k) * 0.16) * S;
+    const x = S / 2 + Math.cos(a) * r;
+    const y = S / 2 + Math.sin(a) * r * 0.8;
+    const br = S * (0.16 + hash(seed * 3 + k * 5) * 0.12);
+    const gr = g.createRadialGradient(x - br * 0.35, y - br * 0.4, br * 0.1, x, y, br);
+    gr.addColorStop(0, rgb(light, 0.95));
+    gr.addColorStop(0.55, rgb(mix(light, dark, 0.5), 0.75 * soft));
+    gr.addColorStop(1, rgb(dark, 0));
+    g.fillStyle = gr;
+    g.beginPath(); g.arc(x, y, br, 0, TAU); g.fill();
+  }
+  // Soft overall falloff so sprite edges never show.
+  g.globalCompositeOperation = 'destination-in';
+  const m = g.createRadialGradient(S / 2, S / 2, S * 0.18, S / 2, S / 2, S * 0.5);
+  m.addColorStop(0, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = m; g.fillRect(0, 0, S, S);
+  return c;
+}
+
+export function createRenderer(canvas) {
+  const ctx = canvas.getContext('2d', { alpha: false });
+  let dpr = 1;
+  let W = 1;
+  let H = 1;
+  const V = { cx: 0, cy: 0, up: Math.PI / 2, s: 1 };
+  const hits = { moon: null };
+  const icons = new Map();
+  const particles = [];
+  const debris = [];
+  const MAXP = 900;
+  let quality = 'high';
+  const sprites = {
+    steam: [0, 1, 2, 3].map((k) => makePuff([250, 250, 252], [150, 156, 166], k + 1)),
+    smoke: [0, 1, 2].map((k) => makePuff([196, 192, 186], [96, 92, 88], k + 11)),
+    dust: [0, 1, 2].map((k) => makePuff([214, 202, 184], [128, 118, 104], k + 21)),
+    fire: [0, 1].map((k) => makePuff([255, 230, 170], [255, 110, 30], k + 31, 0.9)),
+    soot: [0, 1].map((k) => makePuff([80, 76, 72], [30, 28, 26], k + 41)),
+  };
+  const stars = Array.from({ length: 420 }, (_, i) => ({ x: hash(i * 3.1), y: hash(i * 7.7 + 1), m: Math.pow(hash(i * 1.3 + 2), 6), t: hash(i + 9) }));
+  const fairingSeen = new Set();
+  let lastSepT = -10;
+  let hotT = -10;
+
+  function resize(cssW, cssH, q) {
+    quality = q || quality;
+    const cap = quality === 'low' ? 1 : quality === 'medium' ? 1.5 : 2;
+    dpr = Math.min(window.devicePixelRatio || 1, cap);
+    W = cssW; H = cssH;
+    canvas.width = Math.max(2, Math.floor(cssW * dpr));
+    canvas.height = Math.max(2, Math.floor(cssH * dpr));
+  }
+
+  function w2s(x, y) {
+    const dx = x - V.cx; const dy = y - V.cy;
+    const a = Math.PI / 2 - V.up;
+    const c = Math.cos(a); const s = Math.sin(a);
+    return [W / 2 + (c * dx - s * dy) * V.s, H / 2 - (s * dx + c * dy) * V.s];
+  }
+  function s2w(sx, sy) {
+    const rx = (sx - W / 2) / V.s; const ry = -(sy - H / 2) / V.s;
+    const a = -(Math.PI / 2 - V.up);
+    const c = Math.cos(a); const s = Math.sin(a);
+    return { x: V.cx + c * rx - s * ry, y: V.cy + s * rx + c * ry };
   }
   /** Put the context in a local frame at world (x, y) whose +y points along world angle ang. */
   function frame(x, y, ang, scale = 1) {

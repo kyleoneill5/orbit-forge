@@ -1,4 +1,361 @@
-[... earlier output omitted: 358 lines, 9509 characters dropped from the start ...]
+import { getPart } from './parts.js';
+import { layout, pathCrossesDecoupler } from './build.js';
+import { createSystem, SITES, bodyLocalState, bodyAbsolute, PLANETS } from './solar.js';
+import { sampleHeight, surfaceNormal } from './terrain.js';
+import {
+  atmosphere, mapThrottle, orbitFromState, propagateOrbit, timeUntilNu, G0_STD,
+} from './physics.js';
+import { wrapPi, clamp } from './format.js';
+
+export const SPACE_ALT = 90000;
+export const ORBIT_ALT = 100000;
+
+function noseDir(angle) {
+  return { x: Math.cos(angle), y: Math.sin(angle) };
+}
+
+function rightDir(angle) {
+  return { x: Math.sin(angle), y: -Math.cos(angle) };
+}
+
+/** Local +y (nose) maps onto noseDir(angle). */
+export function localToWorld(lx, ly, angle) {
+  const t = angle - Math.PI / 2;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  return { x: lx * c - ly * s, y: lx * s + ly * c };
+}
+
+function freshLog(siteId) {
+  return {
+    maxAlt: 0,
+    maxSpeed: 0,
+    maxQ: 0,
+    orbit: false,
+    apo: 0,
+    peri: -1,
+    landings: [],
+    crashes: 0,
+    catches: [],
+    docked: false,
+    transferred: 0,
+    visited: ['earth'],
+    downrange: 0,
+    siteId,
+    escaped: false,
+    notes: [],
+  };
+}
+
+export function createSim(opts = {}) {
+  return {
+    system: createSystem(),
+    t: 0,
+    warp: 1,
+    timeScale: 1,
+    cinematics: opts.cinematics ?? false,
+    realistic: !!opts.realistic,
+    vessels: [],
+    active: 0,
+    input: { stickX: 0, stickY: 0, throttle: 0, translate: false, sas: 'off', rcs: true },
+    commands: [],
+    fx: [],
+    notes: [],
+    log: freshLog(opts.siteId || 'meridian'),
+    siteId: opts.siteId || 'meridian',
+    downrange: opts.downrange ?? 190000,
+    node: null,
+    launchAngle: 0,
+    nextId: 1,
+    ended: null,
+  };
+}
+
+function note(sim, text) {
+  sim.notes.push({ t: sim.t, text });
+  if (sim.notes.length > 8) sim.notes.shift();
+  sim.log.notes.push(text);
+}
+
+export function activeVessel(sim) {
+  return sim.vessels[sim.active] || null;
+}
+
+function massProps(v) {
+  let m = 0;
+  let cx = 0;
+  let cy = 0;
+  for (const p of v.parts) {
+    if (p.gone) continue;
+    const d = getPart(p.defId);
+    const pm = d.dry + (p.fuel || 0);
+    m += pm;
+    cx += p.ox * pm;
+    cy += p.oy * pm;
+  }
+  if (m <= 0) return { m: 1, cx: 0, cy: 0, I: 1 };
+  cx /= m;
+  cy /= m;
+  let I = 0;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let maxR = 0;
+  for (const p of v.parts) {
+    if (p.gone) continue;
+    const d = getPart(p.defId);
+    const pm = d.dry + (p.fuel || 0);
+    const dx = p.ox - cx;
+    const dy = p.oy - cy;
+    I += pm * (dx * dx + dy * dy + (d.w * d.w) * 0.08);
+    minY = Math.min(minY, p.oy - d.h / 2);
+    maxY = Math.max(maxY, p.oy + d.h / 2);
+    maxR = Math.max(maxR, Math.hypot(dx, dy) + Math.max(d.w, d.h) * 0.5);
+  }
+  return { m, cx, cy, I: Math.max(I, m * 8), minY, maxY, maxR };
+}
+
+function compile(build) {
+  layout(build);
+  const parts = build.parts.map((p) => {
+    const d = getPart(p.defId);
+    const bells = p.bellsOverride || d.bells || 1;
+    return {
+      uid: p.uid,
+      parent: p.parent,
+      defId: p.defId,
+      ox: p.wx,
+      oy: p.wy,
+      stage: p.stage || 0,
+      fuel: p.fuel || 0,
+      fuelMax: d.fuel || 0,
+      depth: p.depth || 0,
+      flip: p.flip || 1,
+      rot: p.wrot || 0,
+      inside: !!p.inside,
+      bells,
+      activeBells: bells,
+      gone: false,
+      fired: false,
+      lit: false,
+    };
+  });
+  const minStage = parts.filter((p) => getPart(p.defId).engine).reduce((a, p) => Math.min(a, p.stage), 0);
+  let powerMax = 0;
+  let solar = 0;
+  for (const p of parts) {
+    const d = getPart(p.defId);
+    powerMax += d.battery || 0;
+    solar += d.solar || 0;
+  }
+  return {
+    id: 0,
+    name: build.name || 'Ship',
+    profile: build.profile || 'custom',
+    blueprintId: build.blueprintId || null,
+    parts,
+    activated: Number.isFinite(minStage) ? minStage : 0,
+    pending: null,
+    throttle: 0,
+    gear: false,
+    chute: 0,
+    sail: build.profile === 'helios' ? 0 : 0,
+    exploded: false,
+    landed: false,
+    caught: false,
+    perfectCatch: false,
+    dockedTo: null,
+    holdAngle: null,
+    presetIndex: 0,
+    heat: 280,
+    power: powerMax,
+    powerMax: Math.max(40, powerMax),
+    solar,
+    soi: 'earth',
+    x: 0, y: 0, vx: 0, vy: 0,
+    angle: 0,
+    angVel: 0,
+    flagSpace: false,
+    hook: build.profile === 'hook'
+      ? { angle: 0.4, spin: 0.05, length: 18000, released: false, snapped: false }
+      : null,
+  };
+}
+
+export function clearance(v) {
+  const props = massProps(v);
+  return props.cy - props.minY + (v.gear ? 2.4 : 0.4);
+}
+
+export function launch(sim, build, siteId = 'meridian') {
+  const site = SITES.find((s) => s.id === siteId) || SITES[0];
+  sim.siteId = site.id;
+  sim.log.siteId = site.id;
+  const body = sim.system[site.body];
+  const v = compile(build);
+  v.id = sim.nextId++;
+  v.soi = body.id;
+  const ang = site.angle;
+  sim.launchAngle = ang;
+  const h = sampleHeight(body.terrain, ang);
+  const ground = body.radius + Math.max(0, h);
+  const r = ground + clearance(v) + 0.3;
+  v.x = Math.cos(ang) * r;
+  v.y = Math.sin(ang) * r;
+  v.angle = ang;
+  v.vx = 0;
+  v.vy = 0;
+  if (v.profile === 'hook') {
+    const rr = body.radius + 160000;
+    const speed = Math.sqrt(body.mu / rr);
+    v.x = Math.cos(ang) * rr;
+    v.y = Math.sin(ang) * rr;
+    v.vx = -Math.sin(ang) * speed;
+    v.vy = Math.cos(ang) * speed;
+    v.angle = ang;
+  }
+  sim.vessels = [v];
+  sim.active = 0;
+  sim.t = 0;
+  sim.ended = null;
+  return v;
+}
+
+export function spawnOrbit(sim, build, bodyId, alt, angle, lead = 0) {
+  const body = sim.system[bodyId];
+  const v = compile(build);
+  v.id = sim.nextId++;
+  v.soi = bodyId;
+  const r = body.radius + alt;
+  const speed = Math.sqrt(body.mu / r);
+  const a = angle;
+  v.x = Math.cos(a) * r;
+  v.y = Math.sin(a) * r;
+  v.vx = -Math.sin(a) * speed;
+  v.vy = Math.cos(a) * speed;
+  v.angle = a + lead;
+  sim.vessels.push(v);
+  return v;
+}
+
+function platforms(sim) {
+  const site = SITES.find((s) => s.id === sim.siteId) || SITES[0];
+  const body = sim.system[site.body];
+  const list = [];
+  if (site.pad) list.push({ kind: 'pad', body: site.body, angle: site.angle, half: 46, deck: Math.max(1, sampleHeight(body.terrain, site.angle) + 0.5), name: 'Landing zone' });
+  if (site.barge) {
+    const angle = site.angle + sim.downrange / body.radius;
+    const h = sampleHeight(body.terrain, angle);
+    list.push({
+      kind: 'barge', body: site.body, angle,
+      half: 32, deck: h < 0 ? 8 : Math.max(8, h + 14), name: 'Iron Deck',
+    });
+  }
+  if (site.tower) {
+    list.push({
+      kind: 'tower', body: site.body, angle: site.angle, half: 18,
+      deck: 0, catch: true, catchAlt: 72, name: 'Talon Tower',
+    });
+  }
+  return list;
+}
+
+export function worldPlatforms(sim) {
+  return platforms(sim);
+}
+
+function engineList(v) {
+  const list = [];
+  for (const p of v.parts) {
+    if (p.gone) continue;
+    const d = getPart(p.defId);
+    if (!d.engine) continue;
+    if (p.stage > v.activated && !p.lit) continue;
+    list.push({ p, d });
+  }
+  if (v.profile === 'nova') return list;
+  return list;
+}
+
+function fuelAvailable(v, enginePart, type) {
+  let total = 0;
+  for (const t of v.parts) {
+    if (t.gone || t.fuel <= 0) continue;
+    if (getPart(t.defId).fuelType !== type) continue;
+    if (t.uid !== enginePart.uid && pathCrossesDecoupler(v.parts, enginePart.uid, t.uid)) continue;
+    total += t.fuel;
+  }
+  return total;
+}
+
+function drainFuel(v, enginePart, type, amount) {
+  let left = amount;
+  const tanks = v.parts.filter((t) => {
+    if (t.gone || t.fuel <= 0) return false;
+    if (getPart(t.defId).fuelType !== type) return false;
+    if (t.uid !== enginePart.uid && pathCrossesDecoupler(v.parts, enginePart.uid, t.uid)) return false;
+    return true;
+  });
+  tanks.sort((a, b) => {
+    const da = (a.ox - enginePart.ox) ** 2 + (a.oy - enginePart.oy) ** 2;
+    const db = (b.ox - enginePart.ox) ** 2 + (b.oy - enginePart.oy) ** 2;
+    return da - db;
+  });
+  for (const t of tanks) {
+    if (left <= 0) break;
+    const take = Math.min(t.fuel, left);
+    t.fuel -= take;
+    left -= take;
+  }
+  return amount - left;
+}
+
+function hasNextStage(v) {
+  return v.parts.some((p) => !p.gone && p.stage > v.activated && (getPart(p.defId).engine || getPart(p.defId).decoupler || getPart(p.defId).fairing));
+}
+
+function separateStage(sim, v, stageNum) {
+  for (const p of v.parts) {
+    const d = getPart(p.defId);
+    if (p.stage !== stageNum) continue;
+    if (d.fairing) {
+      p.gone = true;
+      for (const c of v.parts) if (c.parent === p.uid) c.parent = null;
+    }
+    if (d.decoupler) p.fired = true;
+  }
+  splitVessel(sim, v);
+  sim.fx.push({ type: 'stage', x: v.x, y: v.y, soi: v.soi });
+}
+
+function isDetached(p, parts) {
+  const by = Object.fromEntries(parts.map((x) => [x.uid, x]));
+  // A fired decoupler (interstage, hot ring, radial) leaves with the lower piece.
+  let cur = p;
+  let guard = 0;
+  while (cur && guard++ < 40) {
+    if (cur.fired && getPart(cur.defId).decoupler) return true;
+    cur = by[cur.parent];
+  }
+  return false;
+}
+
+function components(parts) {
+  const seen = new Set();
+  const groups = [];
+  for (const p of parts) {
+    if (seen.has(p.uid)) continue;
+    const g = [];
+    const stack = [p];
+    seen.add(p.uid);
+    while (stack.length) {
+      const c = stack.pop();
+      g.push(c);
+      for (const o of parts) {
+        if (seen.has(o.uid)) continue;
+        if (o.parent === c.uid || c.parent === o.uid) {
+          seen.add(o.uid);
+          stack.push(o);
+        }
       }
     }
     groups.push(g);
