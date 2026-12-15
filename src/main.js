@@ -407,6 +407,7 @@ function startFlight() {
   state.auto = false;
   state.recover = false;
   state.zoom = 1;
+  state.flownOnce = false;
   state.pan = { x: 0, y: 0 };
   state.mapZoom = 1;
   state.lastNote = 0;
@@ -644,7 +645,9 @@ function updateHud(force) {
   const n = sim.notes[sim.notes.length - 1];
   if (n && n.t !== state.lastNote) { state.lastNote = n.t; toast(n.text); }
   const hint = document.getElementById('hint');
-  if (hint) hint.classList.toggle('gone', r.alt > 300 || (sim.input.throttle || 0) > 0.05 || state.auto);
+  if ((sim.input.throttle || 0) > 0.05 || state.auto) state.flownOnce = true;
+  // The key hint is for the pad before the first liftoff only, never over a landing.
+  if (hint) hint.classList.toggle('gone', r.alt > 300 || !!state.flownOnce || sim.vessels.length > 1 || state.auto);
   if (v?.exploded && !document.querySelector('.ended')) {
     ui.append(el('div', { class: 'ended pause' }, [el('div', { class: 'pause-card' }, [
       el('h2', { text: 'Vehicle lost' }), el('p', { text: sim.ended || '' }),

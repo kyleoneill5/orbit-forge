@@ -772,7 +772,9 @@ export function createRenderer(canvas) {
         const dist = agl / Math.max(0.5, down);
         const gx = nx + dx * dist; const gy = ny + dy * dist;
         const tx = -uy; const ty = ux;
-        const strength = clamp(1 - agl / (plumeLen * 4 + 60), 0.15, 1) * power;
+        // Scale by how many bells are lit: a three-engine landing burn kicks up far less than a nine-engine liftoff.
+        const litFrac = e.p.bells ? Math.sqrt(Math.max(1, e.p.activeBells || e.p.bells) / e.p.bells) : 1;
+        const strength = clamp(1 - agl / (plumeLen * 4 + 60), 0.15, 1) * power * litFrac * (v.flew ? 0.6 : 1);
         const n = Math.ceil(strength * 5 * rate * (dtF * 60));
         for (let k = 0; k < n; k++) {
           const side = Math.random() < 0.5 ? -1 : 1;

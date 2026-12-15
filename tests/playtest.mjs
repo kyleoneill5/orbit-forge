@@ -354,7 +354,7 @@ async function sectionControls(browser, device) {
     const h = Math.max(...ys) - Math.min(...ys);
     st.zoom = z; st.pan = { x: 0, y: -(h * 0.5) - b };
   }, [zoom, below]);
-  await frameEngines(0.75, 14);
+  await p.page.evaluate(() => { const st = window.__OF.state; const v = st.sim.vessels[st.sim.active]; const ys = v.parts.filter((q) => !q.gone).map((q) => q.oy); const h = Math.max(...ys) - Math.min(...ys); st.zoom = 1.3; st.pan = { x: 0, y: -h * 0.6 }; });
   await p.frames(4); await sleep(400);
   await p.shot('liftoff-plume');
   await frameEngines(0.32, 3);
