@@ -473,7 +473,9 @@ async function sectionStaging(browser, device) {
   await p.shot('staging-ignition');
   const boost = await p.page.evaluate(() => { const s = window.__OF.state.sim; const b = s.vessels[s.vessels.length - 1]; return { auto: !!b.autoInput, tgt: b.recTgt && b.recTgt.kind }; });
   check(device, 'staging', 'booster gets its own flight computer for the return', boost.auto, JSON.stringify(boost));
-  // Fly the booster: switch to it and take the controls.
+  // Hand the upper stage to the autopilot (as a player would), then fly the booster.
+  await p.press('auto');
+  await sleep(300);
   await p.press('switch');
   const fb = await p.fs();
   check(device, 'staging', 'Switch craft moves control to the booster', /stage/i.test(fb.name) && fb.recover, fb.name + ' recover ' + fb.recover);
@@ -482,7 +484,10 @@ async function sectionStaging(browser, device) {
   for (let i = 0; i < 6; i++) await p.press('warp-up');
   const home = await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return v.landed || v.exploded || v.caught; }, null, 420000);
   const fl = await p.fs();
-  check(device, 'staging', 'booster flies back and lands', home && fl.landed && !fl.exploded, fl.notes.slice(-3).join(' / '));
+  const bl = await p.page.evaluate(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; const l = s.log.landings.filter((x) => x.name === v.name).pop(); return l ? { kind: l.kind, speed: l.speed } : null; });
+  check(device, 'staging', 'booster flies back and lands softly on the pad or Iron Deck', home && fl.landed && !fl.exploded && bl && /pad|barge/.test(bl.kind) && bl.speed < 3,
+    JSON.stringify(bl) + ' / ' + fl.notes.slice(-3).join(' / '));
+  check(device, 'staging', 'no hard landings or crashes', !fl.notes.some((n) => /hard landing|lost at sea|destroyed|crash/i.test(n)), fl.notes.filter((n) => /hard|lost|destroy|crash/i.test(n)).join(' / '));
   await p.page.evaluate(() => { window.__OF.state.zoom = 2.2; });
   await sleep(1500);
   await p.shot('booster-landed');
@@ -531,7 +536,7 @@ async function flyToOrbit(p, device, id, area, opts = {}) {
         await sleep(1200);
         await p.shot(id + '-booster-' + (fl.caught ? 'caught' : 'landed'));
         await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
-        check(device, area, id + ' booster recovered (' + (fl.caught ? 'tower catch' : 'landing') + ')', done && (fl.landed || fl.caught) && !fl.exploded, fl.notes.slice(-4).join(' / '));
+        check(device, area, id + ' booster recovered (' + (fl.caught ? 'tower catch' : 'landing') + ')', done && (fl.landed || fl.caught) && !fl.exploded && !fl.notes.some((n) => /hard landing|lost at sea/i.test(n)), fl.notes.slice(-4).join(' / '));
         // Back to the upper stage, which kept flying itself.
         for (let k = 0; k < 4; k++) {
           await p.press('switch');

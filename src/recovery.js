@@ -189,6 +189,12 @@ export function guideRecovery(sim, tgt, v = sim.vessels[sim.active], input = sim
   const aT2 = Math.max(0.1, maxThrust(v, atm.frac) / G.m);
   const aNet = Math.max(0.5, aT2 - g);
   let vdes = -Math.max(1.5, Math.min(Math.sqrt(2 * 0.45 * aNet * Math.max(0, h)), 2 + 0.3 * Math.max(0, h - 2)));
+  if (tgt.kind !== 'tower' && v._lb && h < 1.2 && Math.abs(vr) < 2.5) {
+    // Legs on the deck: engines off so it settles instead of hovering on a trickle of thrust.
+    v._phase = 'landing';
+    point(rho, 0);
+    return;
+  }
   // Tower: hold a little above the arms until lined up, then settle in.
   const hT = tgt.kind === 'tower' ? h - 35 * clamp((Math.abs(err) - 4) / 20, 0, 1) : h;
   if (tgt.kind === 'tower' && hT < 10) vdes = clamp(-hT * 0.35, -2.5, 2.5);
@@ -390,6 +396,20 @@ export function armRecovery(sim, fresh) {
   }
   for (const v of can) {
     const fins = v.parts.some((p) => !p.gone && getPart(p.defId).catchFin);
+    if (!fins && pad && pad.body === v.soi) {
+      // Staged early and close to home (slow and near the site): fly straight back to the zone, no ship needed.
+      const body = sim.system[v.soi];
+      const r = Math.hypot(v.x, v.y);
+      const vt = (v.vx * -v.y + v.vy * v.x) / r;
+      let dAng = Math.atan2(v.y, v.x) - pad.angle;
+      dAng = Math.atan2(Math.sin(dAng), Math.cos(dAng));
+      if (Math.abs(dAng) * body.radius < 15000 && Math.abs(vt) < 450) {
+        v.recTgt = { kind: 'pad', angle: pad.angle, deck: pad.deck, catchAlt: null, body: pad.body };
+        v.autoInput = { stickX: 0, stickY: 0, throttle: 0, translate: false, sas: 'off', rcs: true, point: null };
+        out.push(v);
+        continue;
+      }
+    }
     if (!fins) placeRecoveryShip(sim, v);
     const tgt = recoveryTarget(sim, v);
     if (!tgt) continue;
