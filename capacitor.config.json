@@ -1,0 +1,20 @@
+{
+  "appId": "com.kyleoneill.orbitforge",
+  "appName": "Orbit Forge",
+  "webDir": "dist",
+  "backgroundColor": "#050608",
+  "ios": {
+    "contentInset": "automatic",
+    "backgroundColor": "#050608",
+    "scrollEnabled": false,
+    "allowsLinkPreview": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#050608",
+      "showSpinner": false,
+      "launchAutoHide": true
+    }
+  }
+}

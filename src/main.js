@@ -252,9 +252,17 @@ function startFlight() {
     state.sim.input.throttle = t;
     handle.style.bottom = `${10 + t * 130}px`;
   }));
-  const back = el('button', { class: 'ghost', html: 'Hold', style: 'position:absolute;left:16px;top:64px' });
-  back.addEventListener('click', () => { state.auto = !state.auto; });
-  ui.append(top, bottom);
+  const tools = el('div', { class: 'row', style: 'position:absolute;left:16px;top:72px;gap:14px' });
+  const mapB = el('button', { html: 'Map' });
+  mapB.addEventListener('click', () => { state.screen = state.screen === 'map' ? 'flight' : 'map'; });
+  const warpB = el('button', { html: 'Warp' });
+  warpB.addEventListener('click', () => state.sim?.commands.push('warp+'));
+  const gearB = el('button', { html: 'Gear' });
+  gearB.addEventListener('click', () => state.sim?.commands.push('gear'));
+  const sasB = el('button', { html: 'SAS' });
+  sasB.addEventListener('click', () => state.sim?.commands.push('sas'));
+  tools.append(mapB, warpB, gearB, sasB);
+  ui.append(top, bottom, tools);
 }
 
 function updateReadout() {
@@ -390,3 +398,7 @@ else if (shot === 'launch' || shot === 'ascent') {
 } else showTitle();
 
 window.__OF = { state, showTitle, openBuilder, startFlight };
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
+}

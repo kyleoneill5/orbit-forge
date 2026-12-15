@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<body style="margin:0;background:#050608">
+<canvas id="c" width="1024" height="1024"></canvas>
+<script>
+const c = document.getElementById('c');
+const g = c.getContext('2d');
+g.fillStyle = '#050608';
+g.fillRect(0, 0, 1024, 1024);
+const grd = g.createLinearGradient(0, 200, 0, 1024);
+grd.addColorStop(0, '#071426');
+grd.addColorStop(0.45, '#123056');
+grd.addColorStop(1, '#0b3a28');
+g.fillStyle = grd;
+g.beginPath();
+g.arc(512, 1180, 780, 0, Math.PI * 2);
+g.fill();
+g.strokeStyle = 'rgba(160,200,255,0.7)';
+g.lineWidth = 10;
+g.beginPath();
+g.arc(512, 1180, 780, Math.PI * 1.15, Math.PI * 1.85);
+g.stroke();
+g.fillStyle = '#e8eaee';
+g.fillRect(492, 280, 40, 420);
+g.fillStyle = '#1c2430';
+g.fillRect(492, 470, 40, 28);
+g.fillStyle = '#ff9a3c';
+g.beginPath();
+g.moveTo(470, 700);
+g.lineTo(554, 700);
+g.lineTo(590, 860);
+g.lineTo(434, 860);
+g.fill();
+g.fillStyle = '#fff6e0';
+g.beginPath();
+g.moveTo(500, 700);
+g.lineTo(524, 700);
+g.lineTo(536, 820);
+g.lineTo(488, 820);
+g.fill();
+</script>
+</body>
+</html>
