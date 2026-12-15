@@ -88,63 +88,6 @@ test('Aether 9 reaches a stable orbit', () => {
   assert.ok(info.periAlt > 100000 && info.apoAlt > 100000);
 });
 
-test('booster hovers and sets down on the barge', () => {
-  const sim = createSim();
-  const v = launch(sim, makeBlueprint('aether'), 'meridian');
-  // Keep the booster half: drop the upper stack by staging setup — place the whole stack,
-  // then delete parts above the interstage so this vessel is the booster.
-  const keep = new Set();
-  const dropNames = new Set(['fairing', 'tank-upper', 'engine-gale-vac', 'payload-sat', 'pod-drake', 'trunk', 'chute-h', 'dock-s']);
-  v.parts = v.parts.filter((p) => !dropNames.has(p.defId));
-  for (const p of v.parts) if (!v.parts.some((q) => q.uid === p.parent)) p.parent = p.parent && v.parts.some((q) => q.uid === p.parent) ? p.parent : null;
-  setPreset(v, 1);
-  for (const p of v.parts) if (p.defId === 'tank-booster') p.fuel = 18000;
-  const body = sim.system.earth;
-  const ang = bargeAngle(sim);
-  const rr = body.radius + 700;
-  v.x = Math.cos(ang) * rr;
-  v.y = Math.sin(ang) * rr;
-  v.vx = -Math.cos(ang) * 18;
-  v.vy = -Math.sin(ang) * 18;
-  v.angle = ang;
-  v.gear = false;
-  v.activated = 0;
-  for (let i = 0; i < 60 * 90 && !v.landed && !v.exploded; i++) {
-    guideLand(sim, ang, 6);
-    step(sim, 1 / 30);
-  }
-  assert.equal(v.exploded, false, sim.notes.map((n) => n.text).join(' | '));
-  assert.ok(v.landed, `alt ${orbitInfo(sim)?.alt} speed ${orbitInfo(sim)?.speed}`);
-  const land = sim.log.landings.at(-1);
-  assert.ok(land && land.dist < 30, JSON.stringify(land));
-  void keep;
-});
-
-test('heavy booster can be caught on the tower', () => {
-  const sim = createSim();
-  const v = launch(sim, makeBlueprint('colossus'), 'spire');
-  v.parts = v.parts.filter((p) => !['nose-ship', 'tank-ship', 'engine-ship', 'flap'].includes(p.defId));
-  for (const p of v.parts) if (!v.parts.some((q) => q.uid === p.parent)) p.parent = null;
-  setPreset(v, 3);
-  // Burn the tanks down so the landing set can actually hover.
-  for (const p of v.parts) if (p.defId === 'tank-colossus') p.fuel *= 0.012;
-  const body = sim.system.earth;
-  const ang = towerAngle(sim);
-  const rr = body.radius + 500;
-  v.x = Math.cos(ang) * rr;
-  v.y = Math.sin(ang) * rr;
-  v.vx = -Math.cos(ang) * 15;
-  v.vy = -Math.sin(ang) * 15;
-  v.angle = ang;
-  v.activated = 0;
-  for (let i = 0; i < 60 * 90 && !v.caught && !v.exploded; i++) {
-    guideLand(sim, ang, 72);
-    step(sim, 1 / 30);
-  }
-  assert.equal(v.exploded, false, sim.notes.map((n) => n.text).join(' | '));
-  assert.ok(v.caught, `alt ${orbitInfo(sim)?.alt} caught ${v.caught}`);
-});
-
 test('a transfer from Earth orbit reaches the Moon and can land', () => {
   const sim = createSim();
   const v = launch(sim, makeBlueprint('lander'), 'meridian');

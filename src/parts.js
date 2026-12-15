@@ -303,7 +303,7 @@ eng({
 });
 eng({
   id: 'engine-nuclear', name: 'Hearth Nuclear', blurb: 'A nuclear thermal torch. Quiet, hot, and very efficient.',
-  w: 2.2, h: 3.6, dry: 2800, thrustSL: 40000, thrustVac: 220000, ispSL: 400, ispVac: 860,
+  w: 2.2, h: 3.6, dry: 2800, thrustSL: 60000, thrustVac: 440000, ispSL: 400, ispVac: 860,
   fuelType: 'hydrolox', funMin: 0, realMin: 0.2, gimbal: 3, plume: 'nuclear', secret: 'nova', unlock: 'secret',
   shape: 'nuclear',
 });

@@ -1,0 +1,700 @@
+#!/usr/bin/env node
+/**
+ * ORBIT FORGE end-to-end playtest. Plays the real game in Chromium the way a person would:
+ * desktop keyboard + mouse, and an iPhone 17 Pro Max-sized touch screen.
+ *
+ *   npm run build && npx vite preview --port 4173 &     # or point at the live site
+ *   PLAYTEST_URL=https://kyleoneill5.github.io/orbit-forge/ npm run playtest
+ *
+ * Env:
+ *   PLAYTEST_URL      base URL (default http://localhost:4173/orbit-forge/). A cache-busting query is added.
+ *   PLAYTEST_OUT      screenshot folder (default ./playtest-shots)
+ *   PLAYTEST_DEVICES  comma list: desktop,mobile (default both)
+ *   PLAYTEST_PARTS    comma list of sections: unlock,builder,controls,staging,orbit,fleet,secrets (default all)
+ *
+ * Every check is printed as PASS/FAIL with a reason; the process exits 1 if any check fails or the page
+ * logged a console error.
+ */
+import { chromium } from 'playwright';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const BASE = process.env.PLAYTEST_URL || 'http://localhost:4173/orbit-forge/';
+const OUT = process.env.PLAYTEST_OUT || 'playtest-shots';
+const DEVICES = (process.env.PLAYTEST_DEVICES || 'desktop,mobile').split(',').map((s) => s.trim());
+const PARTS = new Set((process.env.PLAYTEST_PARTS || 'unlock,builder,controls,staging,orbit,fleet,secrets').split(',').map((s) => s.trim()));
+fs.mkdirSync(OUT, { recursive: true });
+
+const results = [];
+function check(device, area, name, pass, detail = '') {
+  results.push({ device, area, name, pass: !!pass, detail });
+  console.log((pass ? 'PASS' : 'FAIL') + '  [' + device + '] ' + area + ' / ' + name + (detail ? '  (' + detail + ')' : ''));
+  return !!pass;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const bust = (extra = '') => BASE + (BASE.includes('?') ? '&' : '?') + 'pt=' + Date.now() + extra;
+
+const DEVICE_OPTS = {
+  desktop: { viewport: { width: 1440, height: 900 } },
+  mobile: {
+    viewport: { width: 440, height: 956 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1',
+  },
+};
+
+/** One device session: page, input helpers in the device's own modality, and game-state readers. */
+class Player {
+  constructor(device, page, cdp) {
+    this.device = device; this.page = page; this.cdp = cdp; this.touch = device === 'mobile';
+    this.errors = [];
+  }
+  sel(action) { return '[data-action="' + action + '"]'; }
+  async center(selector) {
+    const box = await this.page.locator(selector).first().boundingBox();
+    if (!box) throw new Error('not visible: ' + selector);
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2, box };
+  }
+  /** Tap on a phone, click with the mouse on desktop. */
+  async press(action) {
+    const s = this.sel(action);
+    await this.page.locator(s).first().waitFor({ state: 'visible', timeout: 8000 });
+    if (this.touch) await this.page.locator(s).first().tap();
+    else await this.page.locator(s).first().click();
+    await this.frames(3);
+  }
+  async tapSel(selector) {
+    await this.page.locator(selector).first().waitFor({ state: 'visible', timeout: 8000 });
+    if (this.touch) await this.page.locator(selector).first().tap();
+    else await this.page.locator(selector).first().click();
+    await sleep(120);
+  }
+  async touchEvt(type, pts) {
+    await this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, i) => ({ x: p.x, y: p.y, id: i, radiusX: 6, radiusY: 6, force: 1 })) });
+  }
+  async down(x, y) { if (this.touch) await this.touchEvt('touchStart', [{ x, y }]); else { await this.page.mouse.move(x, y); await this.page.mouse.down(); } }
+  async move(x, y) { if (this.touch) await this.touchEvt('touchMove', [{ x, y }]); else await this.page.mouse.move(x, y); }
+  async up() { if (this.touch) await this.touchEvt('touchEnd', []); else await this.page.mouse.up(); }
+  async drag(from, to, steps = 12, holdMs = 0) {
+    await this.down(from.x, from.y);
+    for (let i = 1; i <= steps; i++) { await this.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps); await sleep(25); }
+    if (holdMs) await sleep(holdMs);
+    await this.up();
+    await sleep(150);
+  }
+  /** Press and hold a HUD button (steering) for ms. */
+  async hold(action, ms, during) {
+    const c = await this.center(this.sel(action));
+    await this.down(c.x, c.y);
+    await sleep(ms * 0.6);
+    const mid = during ? await during() : null;
+    await sleep(ms * 0.4);
+    await this.up();
+    return mid;
+  }
+  async key(code, ms = 0) {
+    if (ms) { await this.page.keyboard.down(code); await sleep(ms); await this.page.keyboard.up(code); } else await this.page.keyboard.press(code);
+    await this.frames(3);
+  }
+  /** Wait for n rendered frames so queued commands reach the simulation. */
+  async frames(n = 3) {
+    await this.page.evaluate((k) => new Promise((res) => { let i = 0; const f = () => (++i >= k ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);
+  }
+  async shot(name) {
+    const file = path.join(OUT, this.device + '-' + name + '.png');
+    // CSS-pixel captures: device-pixel captures of a busy canvas take tens of seconds in software GL.
+    await this.page.screenshot({ path: file, scale: 'css', timeout: 90000 });
+    return file;
+  }
+  /** Snapshot of the flight in plain numbers. */
+  async fs() {
+    return this.page.evaluate(() => {
+      const OF = window.__OF; const st = OF.state; const s = st.sim;
+      if (!s) return { screen: st.screen, none: true };
+      const v = s.vessels[s.active]; const body = s.system[v.soi]; const mu = body.mu;
+      const r = Math.hypot(v.x, v.y); const sp2 = v.vx * v.vx + v.vy * v.vy;
+      const eps = sp2 / 2 - mu / r; const h = v.x * v.vy - v.y * v.vx;
+      const e = Math.sqrt(Math.max(0, 1 + (2 * eps * h * h) / (mu * mu)));
+      const a = eps < 0 ? -mu / (2 * eps) : Infinity;
+      const vr = (v.vx * v.x + v.vy * v.y) / r;
+      return {
+        screen: st.screen, paused: st.paused, auto: st.auto, recover: st.recover, zoom: st.zoom, pan: { ...st.pan },
+        t: s.t, alt: r - body.radius, spd: Math.sqrt(sp2), vr, apo: eps < 0 ? a * (1 + e) - body.radius : Infinity, peri: eps < 0 ? a * (1 - e) - body.radius : -Infinity,
+        thr: s.input.throttle, sas: s.input.sas, rcs: s.input.rcs, warp: s.warp, n: s.vessels.length, active: s.active,
+        name: v.name, profile: v.profile, id: v.id, ang: v.angle, angVel: v.angVel, stick: v.stickNow || 0, exploded: !!v.exploded, landed: !!v.landed, caught: !!v.caught,
+        gim: Math.max(0, ...v.parts.map((p) => Math.abs(p.gimNow || 0))),
+        lit: v.parts.filter((p) => !p.gone && (p.thrNow || 0) > 0.01).map((p) => p.defId),
+        notes: s.notes.map((n) => n.text), landings: s.log.landings.length, catches: s.log.catches.length,
+        sail: !!v.sail, hook: v.hook ? { spin: v.hook.spin, released: v.hook.released } : null,
+        others: s.vessels.map((o, i) => ({ i, id: o.id, name: o.name, landed: !!o.landed, caught: !!o.caught, exploded: !!o.exploded, auto: !!o.autoInput, x: o.x, y: o.y, alt: Math.hypot(o.x, o.y) - s.system[o.soi].radius })),
+      };
+    });
+  }
+  async waitFor(fn, arg, timeout = 15000) {
+    try { await this.page.waitForFunction(fn, arg, { timeout, polling: 200 }); return true; } catch { return false; }
+  }
+}
+
+async function openSession(browser, device, query = '') {
+  const ctx = await browser.newContext(DEVICE_OPTS[device]);
+  const page = await ctx.newPage();
+  const cdp = await ctx.newCDPSession(page);
+  const p = new Player(device, page, cdp);
+  page.on('console', (m) => { if (m.type() === 'error') p.errors.push(m.text()); });
+  page.on('pageerror', (e) => p.errors.push('pageerror: ' + e.message));
+  await page.goto(bust(query), { waitUntil: 'load' });
+  await page.waitForFunction(() => !!window.__OF, null, { timeout: 20000 });
+  await sleep(600);
+  return { ctx, page, p };
+}
+
+async function toBuilder(p) {
+  const st = await p.page.evaluate(() => window.__OF.state.screen);
+  if (st !== 'builder') { await p.page.evaluate(() => window.__OF.showTitle()); await sleep(200); await p.press('sandbox'); }
+  await p.waitFor(() => window.__OF.state.screen === 'builder');
+}
+async function pickRocket(p, id) {
+  await toBuilder(p);
+  await p.press('rockets');
+  await p.tapSel('[data-blueprint="' + id + '"]');
+  return p.waitFor((id2) => window.__OF.state.screen === 'builder' && window.__OF.state.buildSource === id2, id, 5000);
+}
+async function launchFromBuilder(p) {
+  await p.press('launch');
+  return p.waitFor(() => window.__OF.state.screen === 'flight' && !!window.__OF.state.sim, null, 8000);
+}
+
+// ——————————————————— Sections ———————————————————
+
+async function sectionUnlock(browser, device) {
+  // Settings code path, fresh storage.
+  {
+    const { ctx, p } = await openSession(browser, device);
+    await p.press('settings');
+    const input = p.page.locator('[data-field="code"]');
+    if (p.touch) await input.tap(); else await input.click();
+    await input.fill('neill5');
+    await p.press('enter-code');
+    const sec = await p.page.evaluate(() => window.__OF.state.save.secrets);
+    check(device, 'unlock', 'NEILL5 typed in Settings unlocks all five', ['nova', 'leviathan', 'helios', 'phantom', 'hook'].every((k) => sec[k] && sec[k] !== 'locked'), JSON.stringify(sec));
+    p.errors.length && check(device, 'unlock', 'no console errors (settings)', false, p.errors.join(' | '));
+    await ctx.close();
+  }
+  // URL path.
+  const { ctx, p } = await openSession(browser, device, '&owner=NEILL5');
+  const sec = await p.page.evaluate(() => window.__OF.state.save.secrets);
+  check(device, 'unlock', '?owner=NEILL5 unlocks all five', ['nova', 'leviathan', 'helios', 'phantom', 'hook'].every((k) => sec[k] && sec[k] !== 'locked'), JSON.stringify(sec));
+  await p.press('hangar');
+  const open = await p.page.locator('[data-secret]:not(.locked)').count();
+  check(device, 'unlock', 'Secret Hangar lists five open hulls', open === 5, open + ' open');
+  await p.shot('hangar');
+  check(device, 'unlock', 'no console errors', p.errors.length === 0, p.errors.join(' | '));
+  await ctx.close();
+}
+
+async function sectionBuilder(browser, device) {
+  const { ctx, p } = await openSession(browser, device, '&owner=NEILL5');
+  await p.press('sandbox');
+  check(device, 'builder', 'Launch opens the builder', await p.waitFor(() => window.__OF.state.screen === 'builder'));
+  await p.shot('builder');
+  // Rocket picker: every fleet preset and every secret loads and sits on the pad.
+  for (const id of ['aether', 'aether-crew', 'heavy', 'colossus', 'nova', 'leviathan', 'helios', 'phantom', 'hook']) {
+    const ok = await pickRocket(p, id);
+    const parts = await p.page.evaluate(() => window.__OF.state.build.parts.length);
+    check(device, 'picker', 'picker loads ' + id, ok && parts > 0, parts + ' parts');
+    if (['aether', 'aether-crew', 'heavy', 'colossus'].includes(id)) {
+      const flew = await launchFromBuilder(p);
+      await sleep(1200);
+      const f = await p.fs();
+      check(device, 'picker', id + ' stands on the pad', flew && !f.exploded && f.spd < 1, 'alt ' + f.alt.toFixed(1));
+      await p.shot('pad-' + id);
+      await p.press('pause');
+      await p.press('to-builder');
+    }
+  }
+  // Drag a part from the tray and snap it to a node.
+  await pickRocket(p, 'aether');
+  await p.press('cat-aero');
+  const chip = p.page.locator('.chip').first();
+  const chipId = await chip.getAttribute('data-part');
+  const before = await p.page.evaluate(() => window.__OF.state.build.parts.length);
+  const cb = await chip.boundingBox();
+  const from = { x: cb.x + cb.width / 2, y: cb.y + cb.height / 2 };
+  await p.down(from.x, from.y);
+  await p.move(from.x, from.y - 30);
+  await sleep(100);
+  const target = await p.page.evaluate(() => {
+    const st = window.__OF.state; const r = window.__OF.renderer;
+    const nodes = (st.drag?.nodes || []).filter((n) => n.kind === 'radial');
+    const n = nodes.sort((a, b) => a.y - b.y)[0] || st.drag?.nodes?.[0];
+    return n ? r.projectCss(n.x, n.y) : null;
+  });
+  let snapped = false;
+  if (target) {
+    for (let i = 1; i <= 14; i++) { await p.move(from.x + ((target.x + 4 - from.x) * i) / 14, from.y - 30 + ((target.y - from.y + 30) * i) / 14); await sleep(30); }
+    await sleep(200);
+    snapped = await p.page.evaluate(() => !!(window.__OF.state.drag && window.__OF.state.drag.snap && window.__OF.state.drag.ghost));
+    await p.shot('builder-snap');
+  }
+  await p.up();
+  await sleep(300);
+  const after = await p.page.evaluate(() => window.__OF.state.build.parts.length);
+  check(device, 'builder', 'drag ' + chipId + ' shows a snap ghost on a node', snapped, target ? 'node at ' + Math.round(target.x) + ',' + Math.round(target.y) : 'no node');
+  check(device, 'builder', 'drop attaches it (with symmetry)', after > before, before + ' -> ' + after);
+  // Tap the new part on the canvas to select it, rotate, flip, delete, undo.
+  const newest = await p.page.evaluate(() => { const b = window.__OF.state.build; const q = b.parts[b.parts.length - 1]; return { uid: q.uid, ...window.__OF.renderer.projectCss(q.wx, q.wy) }; });
+  if (p.touch) await p.page.touchscreen.tap(newest.x, newest.y); else await p.page.mouse.click(newest.x, newest.y);
+  await sleep(250);
+  const selUid = await p.page.evaluate(() => window.__OF.state.selected);
+  check(device, 'builder', 'tap a placed part selects it', selUid != null, 'selected ' + selUid);
+  if (selUid != null) {
+    const rot0 = await p.page.evaluate((u) => { const q = window.__OF.state.build.parts.find((x) => x.uid === u); return (q.lrot || 0) + (q.arot || 0); }, selUid);
+    await p.press('rotate');
+    const rot1 = await p.page.evaluate((u) => { const q = window.__OF.state.build.parts.find((x) => x.uid === u); return (q.lrot || 0) + (q.arot || 0); }, selUid);
+    check(device, 'builder', 'Rotate turns the part', Math.abs(rot1 - rot0) > 0.5, rot0.toFixed(2) + ' -> ' + rot1.toFixed(2));
+    await p.press('flip');
+    const fl = await p.page.evaluate((u) => window.__OF.state.build.parts.find((x) => x.uid === u).flip, selUid);
+    check(device, 'builder', 'Flip mirrors the part', fl === -1, 'flip ' + fl);
+    const n0 = await p.page.evaluate(() => window.__OF.state.build.parts.length);
+    await p.press('delete');
+    const n1 = await p.page.evaluate(() => window.__OF.state.build.parts.length);
+    check(device, 'builder', 'Delete removes it', n1 < n0, n0 + ' -> ' + n1);
+    await p.press('undo');
+    const n2 = await p.page.evaluate(() => window.__OF.state.build.parts.length);
+    check(device, 'builder', 'Undo brings it back', n2 === n0, n1 + ' -> ' + n2);
+  }
+  // Tap-to-add (no drag) for people who do not want to drag.
+  await p.press('cat-engines');
+  const e0 = await p.page.evaluate(() => window.__OF.state.build.parts.length);
+  await p.tapSel('.chip');
+  const e1 = await p.page.evaluate(() => window.__OF.state.build.parts.length);
+  check(device, 'builder', 'tap a tray part auto-attaches or explains', e1 >= e0, e0 + ' -> ' + e1);
+  if (e1 > e0) await p.press('undo');
+  // Save a design and load it back from the picker.
+  await p.press('save-design');
+  await p.press('rockets');
+  const has = await p.page.locator('[data-design="0"]').count();
+  if (has) await p.tapSel('[data-design="0"]');
+  const nm = await p.page.evaluate(() => window.__OF.state.build.name);
+  check(device, 'builder', 'Save, then load the saved design from the picker', has === 1 && !!nm, nm);
+  // Zoom the hangar.
+  const bz0 = await p.page.evaluate(() => window.__OF.state.buildZoom || 1);
+  if (!p.touch) { await p.page.mouse.move(700, 400); await p.page.mouse.wheel(0, -400); await sleep(200); }
+  else {
+    await p.touchEvt('touchStart', [{ x: 200, y: 400 }, { x: 240, y: 440 }]);
+    for (let i = 1; i <= 8; i++) { await p.touchEvt('touchMove', [{ x: 200 - i * 10, y: 400 - i * 10 }, { x: 240 + i * 10, y: 440 + i * 10 }]); await sleep(30); }
+    await p.touchEvt('touchEnd', []);
+    await sleep(200);
+  }
+  const bz1 = await p.page.evaluate(() => window.__OF.state.buildZoom || 1);
+  check(device, 'builder', (p.touch ? 'pinch' : 'wheel') + ' zooms the hangar', Math.abs(bz1 - bz0) > 0.05, bz0.toFixed(2) + ' -> ' + bz1.toFixed(2));
+  check(device, 'builder', 'no console errors', p.errors.length === 0, p.errors.join(' | '));
+  await ctx.close();
+}
+
+async function sectionControls(browser, device) {
+  const { ctx, p } = await openSession(browser, device);
+  await p.press('sandbox');
+  await pickRocket(p, 'aether');
+  check(device, 'controls', 'Launch button starts the flight', await launchFromBuilder(p));
+  await sleep(500);
+  await p.shot('hud');
+  let f = await p.fs();
+  // Throttle.
+  if (p.touch) {
+    const c = await p.center('[data-control="throttle"]');
+    await p.drag({ x: c.x, y: c.box.y + c.box.height - 4 }, { x: c.x, y: c.box.y + c.box.height * 0.45 }, 10);
+    f = await p.fs();
+    check(device, 'controls', 'throttle slider drag up', f.thr > 0.4 && f.thr < 0.75, 'thr ' + f.thr.toFixed(2));
+    await p.drag({ x: c.x, y: c.box.y + c.box.height * 0.45 }, { x: c.x, y: c.box.y + c.box.height * 0.8 }, 8);
+    const f2 = await p.fs();
+    check(device, 'controls', 'throttle slider drag down', f2.thr < f.thr, f.thr.toFixed(2) + ' -> ' + f2.thr.toFixed(2));
+  } else {
+    await p.key('KeyW', 600);
+    f = await p.fs();
+    check(device, 'controls', 'throttle up (W held)', f.thr >= 0.2, 'thr ' + f.thr.toFixed(2));
+    await p.key('ShiftLeft', 300);
+    const fS = await p.fs();
+    check(device, 'controls', 'throttle up (Shift held)', fS.thr > f.thr, f.thr.toFixed(2) + ' -> ' + fS.thr.toFixed(2));
+    await p.key('KeyS', 300);
+    const f2 = await p.fs();
+    check(device, 'controls', 'throttle down (S held)', f2.thr < fS.thr, fS.thr.toFixed(2) + ' -> ' + f2.thr.toFixed(2));
+    await p.key('KeyZ'); f = await p.fs();
+    check(device, 'controls', 'full throttle (Z)', f.thr === 1);
+    await p.key('KeyX'); f = await p.fs();
+    check(device, 'controls', 'cut throttle (X)', f.thr === 0);
+    // Throttle slider with the mouse too.
+    const c = await p.center('[data-control="throttle"]');
+    await p.drag({ x: c.x, y: c.box.y + c.box.height - 4 }, { x: c.x, y: c.box.y + c.box.height * 0.5 }, 8);
+    f = await p.fs();
+    check(device, 'controls', 'throttle slider drag (mouse)', f.thr > 0.35 && f.thr < 0.7, 'thr ' + f.thr.toFixed(2));
+  }
+  await p.press('throttle-cut'); f = await p.fs();
+  check(device, 'controls', 'Cut button', f.thr === 0);
+  await p.press('throttle-max'); f = await p.fs();
+  check(device, 'controls', 'Max button', f.thr === 1);
+  // Liftoff.
+  const lift0 = await p.fs();
+  await p.waitFor((a0) => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > a0 + 60; }, lift0.alt, 30000);
+  const lift1 = await p.fs();
+  check(device, 'controls', 'liftoff: altitude and speed rise', lift1.alt > lift0.alt + 10 && lift1.spd > 5, 'alt ' + lift0.alt.toFixed(0) + ' -> ' + lift1.alt.toFixed(0) + ', spd ' + lift1.spd.toFixed(0));
+  await p.shot('liftoff');
+  await p.page.evaluate(() => { window.__OF.state.zoom = 0.45; });
+  await sleep(500);
+  await p.shot('liftoff-closeup-engines');
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+  // Steering both ways, with gimbal.
+  for (const [dir, sign] of [['left', 1], ['right', -1]]) {
+    await sleep(1500); // let SAS settle the previous input
+    const a0 = (await p.fs()).ang;
+    let mid;
+    if (p.touch) mid = await p.hold('steer-' + dir, 900, () => p.fs());
+    else { await p.page.keyboard.down(dir === 'left' ? 'KeyA' : 'KeyD'); await sleep(550); mid = await p.fs(); await sleep(350); await p.page.keyboard.up(dir === 'left' ? 'KeyA' : 'KeyD'); }
+    const a1 = (await p.fs()).ang;
+    check(device, 'controls', 'steer ' + dir + (p.touch ? ' (hold button)' : ' (' + (dir === 'left' ? 'A' : 'D') + ' held)'), Math.sign(mid.stick) === sign && (mid.angVel * sign > 0.005 || (a1 - a0) * sign > 0.002) && mid.gim > 0.001, 'stick ' + mid.stick.toFixed(2) + ' angVel ' + mid.angVel.toFixed(3) + ' dAng ' + (a1 - a0).toFixed(3) + ' gimbal ' + (mid.gim * 57.3).toFixed(1) + 'deg');
+  }
+  if (!p.touch) {
+    // Arrow keys and the on-screen steer buttons with the mouse.
+    await sleep(1500);
+    const mid = await p.hold('steer-left', 900, () => p.fs());
+    check(device, 'controls', 'steer left (mouse on button)', mid.stick > 0 && mid.angVel > 0.005, 'angVel ' + mid.angVel.toFixed(3));
+    await p.page.keyboard.down('ArrowRight'); await sleep(400); const mr = await p.fs(); await p.page.keyboard.up('ArrowRight');
+    check(device, 'controls', 'steer right (arrow key)', mr.stick < 0, 'stick ' + mr.stick.toFixed(2));
+  }
+  // SAS cycles, RCS toggles.
+  const s0 = (await p.fs()).sas;
+  await p.press('sas');
+  const s1 = (await p.fs()).sas;
+  check(device, 'controls', 'SAS button cycles mode', s1 !== s0, s0 + ' -> ' + s1);
+  if (!p.touch) { await p.key('KeyT'); const s2 = (await p.fs()).sas; check(device, 'controls', 'SAS key (T)', s2 !== s1, s1 + ' -> ' + s2); }
+  const r0 = (await p.fs()).rcs;
+  await p.press('rcs');
+  const r1 = (await p.fs()).rcs;
+  check(device, 'controls', 'RCS button toggles', r1 !== r0, r0 + ' -> ' + r1);
+  if (!p.touch) { await p.key('KeyR'); const r2 = (await p.fs()).rcs; check(device, 'controls', 'RCS key (R)', r2 !== r1); }
+  // Map view.
+  await p.press('map');
+  f = await p.fs();
+  check(device, 'controls', 'Map opens', f.screen === 'map');
+  await sleep(600);
+  await p.shot('map-ascent');
+  if (!p.touch) { await p.key('KeyM'); f = await p.fs(); check(device, 'controls', 'Map closes (M)', f.screen === 'flight'); }
+  else { await p.press('map'); f = await p.fs(); check(device, 'controls', 'Map closes', f.screen === 'flight'); }
+  // Time warp.
+  await p.press('warp-up');
+  f = await p.fs();
+  check(device, 'controls', 'warp up', f.warp === 2, f.warp + 'x');
+  await p.press('warp-down');
+  f = await p.fs();
+  check(device, 'controls', 'warp down', f.warp === 1, f.warp + 'x');
+  if (!p.touch) { await p.key('Period'); const w = (await p.fs()).warp; await p.key('Comma'); const w2 = (await p.fs()).warp; check(device, 'controls', 'warp keys (. and ,)', w === 2 && w2 === 1, w + ' then ' + w2); }
+  // Camera: zoom and pan.
+  const z0 = (await p.fs()).zoom;
+  await p.press('zoom-in');
+  const z1 = (await p.fs()).zoom;
+  await p.press('zoom-out');
+  const z2 = (await p.fs()).zoom;
+  check(device, 'controls', 'zoom buttons', z1 < z0 && z2 > z1, z0.toFixed(2) + ' -> ' + z1.toFixed(2) + ' -> ' + z2.toFixed(2));
+  const vp = p.page.viewportSize();
+  if (p.touch) {
+    await p.touchEvt('touchStart', [{ x: 180, y: 420 }, { x: 260, y: 500 }]);
+    for (let i = 1; i <= 8; i++) { await p.touchEvt('touchMove', [{ x: 180 + i * 6, y: 420 + i * 6 }, { x: 260 - i * 6, y: 500 - i * 6 }]); await sleep(30); }
+    await p.touchEvt('touchEnd', []);
+    await sleep(200);
+    const z3 = (await p.fs()).zoom;
+    check(device, 'controls', 'pinch zoom', Math.abs(z3 - z2) > 0.02, z2.toFixed(2) + ' -> ' + z3.toFixed(2));
+  } else {
+    await p.page.mouse.move(vp.width / 2, vp.height / 2);
+    await p.page.mouse.wheel(0, 300);
+    await sleep(200);
+    const z3 = (await p.fs()).zoom;
+    check(device, 'controls', 'mouse wheel zoom', z3 > z2, z2.toFixed(2) + ' -> ' + z3.toFixed(2));
+  }
+  const pan0 = (await p.fs()).pan;
+  await p.drag({ x: vp.width * 0.5, y: vp.height * 0.42 }, { x: vp.width * 0.5 + 60, y: vp.height * 0.42 + 70 }, 8);
+  const pan1 = (await p.fs()).pan;
+  check(device, 'controls', 'drag pans the camera', Math.hypot(pan1.x - pan0.x, pan1.y - pan0.y) > 0.5, JSON.stringify(pan1));
+  if (!p.touch) { await p.key('KeyC'); const pc = (await p.fs()).pan; check(device, 'controls', 'C recentres the camera', pc.x === 0 && pc.y === 0); }
+  else { await p.page.evaluate(() => { window.__OF.state.pan = { x: 0, y: 0 }; window.__OF.state.zoom = 1; }); }
+  // Pause, settings from pause, resume.
+  await p.press('pause');
+  f = await p.fs();
+  const t0 = f.t;
+  await sleep(700);
+  const t1 = (await p.fs()).t;
+  check(device, 'controls', 'Pause stops the clock', f.paused && t1 === t0 && (await p.page.locator('[data-overlay="pause"]').count()) === 1);
+  await p.shot('pause');
+  await p.press('pause-settings');
+  const real0 = await p.page.evaluate(() => !!window.__OF.state.save.settings.realistic);
+  await p.press('toggle-realistic');
+  const real1 = await p.page.evaluate(() => !!window.__OF.state.save.settings.realistic);
+  check(device, 'controls', 'Settings opens from pause and toggles', real1 !== real0, real0 + ' -> ' + real1);
+  await p.press('toggle-realistic');
+  await p.press('back');
+  f = await p.fs();
+  check(device, 'controls', 'back from Settings returns to the flight', f.screen === 'flight');
+  if (!p.touch) {
+    await p.key('KeyP');
+    const pp = (await p.fs()).paused;
+    await p.key('KeyP');
+    const pr = (await p.fs()).paused;
+    check(device, 'controls', 'P pauses and resumes', pp && !pr);
+  }
+  // Legs, engines preset, stage button exist and respond.
+  const g0 = await p.page.evaluate(() => { const s = window.__OF.state.sim; return !!s.vessels[s.active].gear; });
+  await p.press('gear');
+  const g1 = await p.page.evaluate(() => { const s = window.__OF.state.sim; return !!s.vessels[s.active].gear; });
+  check(device, 'controls', 'Legs button', g1 !== g0);
+  await p.press('gear');
+  check(device, 'controls', 'no console errors', p.errors.length === 0, p.errors.join(' | '));
+  await ctx.close();
+}
+
+async function sectionStaging(browser, device) {
+  const { ctx, p } = await openSession(browser, device);
+  await p.press('sandbox');
+  await pickRocket(p, 'aether');
+  await launchFromBuilder(p);
+  await p.press('throttle-max');
+  await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > 2500; }, null, 90000);
+  const f0 = await p.fs();
+  if (p.touch) await p.press('stage'); else await p.key('Space');
+  await sleep(300);
+  const f1 = await p.fs();
+  check(device, 'staging', (p.touch ? 'Stage button' : 'Space') + ' separates the booster', f1.n === f0.n + 1, f0.n + ' -> ' + f1.n + ' craft');
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1.6; });
+  await sleep(250);
+  await p.shot('staging-separation');
+  const gap = await p.page.evaluate(() => { const s = window.__OF.state.sim; const a = s.vessels[s.active]; const b = s.vessels[s.vessels.length - 1]; return Math.hypot(a.x - b.x, a.y - b.y); });
+  await sleep(1600);
+  const gap2 = await p.page.evaluate(() => { const s = window.__OF.state.sim; const a = s.vessels[s.active]; const b = s.vessels[s.vessels.length - 1]; return Math.hypot(a.x - b.x, a.y - b.y); });
+  const f2 = await p.fs();
+  check(device, 'staging', 'spent stage falls away (gap grows)', gap2 > gap + 3, gap.toFixed(1) + ' m -> ' + gap2.toFixed(1) + ' m');
+  check(device, 'staging', 'upper-stage engine lights after separation', f2.lit.length > 0, f2.lit.join(','));
+  await p.shot('staging-ignition');
+  const boost = await p.page.evaluate(() => { const s = window.__OF.state.sim; const b = s.vessels[s.vessels.length - 1]; return { auto: !!b.autoInput, tgt: b.recTgt && b.recTgt.kind }; });
+  check(device, 'staging', 'booster gets its own flight computer for the return', boost.auto, JSON.stringify(boost));
+  // Hand the upper stage to the autopilot (as a player would), then fly the booster.
+  await p.press('auto');
+  await sleep(300);
+  await p.press('switch');
+  const fb = await p.fs();
+  check(device, 'staging', 'Switch craft moves control to the booster', /stage/i.test(fb.name) && fb.recover, fb.name + ' recover ' + fb.recover);
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+  // Let the flight computer bring it home (player can take over any time with throttle/steer).
+  for (let i = 0; i < 6; i++) await p.press('warp-up');
+  const home = await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return v.landed || v.exploded || v.caught; }, null, 420000);
+  const fl = await p.fs();
+  const bl = await p.page.evaluate(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; const l = s.log.landings.filter((x) => x.name === v.name).pop(); return l ? { kind: l.kind, speed: l.speed } : null; });
+  check(device, 'staging', 'booster flies back and lands softly on the pad or Iron Deck', home && fl.landed && !fl.exploded && bl && /pad|barge/.test(bl.kind) && bl.speed < 3,
+    JSON.stringify(bl) + ' / ' + fl.notes.slice(-3).join(' / '));
+  check(device, 'staging', 'no hard landings or crashes', !fl.notes.some((n) => /hard landing|lost at sea|destroyed|crash/i.test(n)), fl.notes.filter((n) => /hard|lost|destroy|crash/i.test(n)).join(' / '));
+  await p.page.evaluate(() => { window.__OF.state.zoom = 2.2; });
+  await sleep(1500);
+  await p.shot('booster-landed');
+  check(device, 'staging', 'no console errors', p.errors.length === 0, p.errors.join(' | '));
+  await ctx.close();
+}
+
+/** Autopilot flight to orbit, following the booster down on the way. */
+async function flyToOrbit(p, device, id, area, opts = {}) {
+  await pickRocket(p, id);
+  await launchFromBuilder(p);
+  await p.press('auto');
+  for (let i = 0; i < 3; i++) await p.press('warp-up');
+  const samples = [];
+  let staged = false; let followed = false; let midShot = false; let vacShot = false;
+  const deadline = Date.now() + (opts.budgetMs || 900000);
+  let last = await p.fs();
+  const n0 = last.n;
+  while (Date.now() < deadline) {
+    await sleep(1000);
+    const f = await p.fs();
+    if (f.none) break;
+    samples.push({ t: f.t, alt: f.alt, spd: f.spd });
+    if (process.env.PLAYTEST_TRACE) console.log('trace', id, f.t.toFixed(0), 'alt', (f.alt / 1000).toFixed(1), 'Ap', (f.apo / 1000).toFixed(0), 'Pe', (f.peri / 1000).toFixed(0), 'thr', f.thr.toFixed(2), 'warp', f.warp, 'auto', f.auto, 'act', f.name, 'lit', f.lit.join('+'));
+    if (!midShot && f.alt > 12000 && !staged) {
+      midShot = true;
+      await p.page.evaluate(() => { window.__OF.state.zoom = 0.5; });
+      await sleep(300);
+      await p.shot(id + '-mid-ascent-plume');
+      await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+    }
+    if (!staged && f.n > n0) {
+      staged = true;
+      await p.page.evaluate(() => { window.__OF.state.zoom = 1.8; });
+      await sleep(200);
+      await p.shot(id + '-staging');
+      await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+      if (opts.follow) {
+        await sleep(1500);
+        await p.press('switch');
+        const fb = await p.fs();
+        followed = /stage/i.test(fb.name);
+        const done = await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; if (Math.hypot(v.x, v.y) - 400000 < 1800 && !window.__shotLow) { window.__shotLow = 1; } return v.landed || v.exploded || v.caught; }, null, 600000);
+        const fl = await p.fs();
+        await p.page.evaluate(() => { window.__OF.state.zoom = 2; });
+        await sleep(1200);
+        await p.shot(id + '-booster-' + (fl.caught ? 'caught' : 'landed'));
+        await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+        check(device, area, id + ' booster recovered (' + (fl.caught ? 'tower catch' : 'landing') + ')', done && (fl.landed || fl.caught) && !fl.exploded && !fl.notes.some((n) => /hard landing|lost at sea/i.test(n)), fl.notes.slice(-4).join(' / '));
+        // Back to the upper stage, which kept flying itself.
+        for (let k = 0; k < 4; k++) {
+          await p.press('switch');
+          const fu = await p.fs();
+          if (fu.auto || !/stage/i.test(fu.name)) break;
+        }
+        for (let i = 0; i < 4; i++) await p.press('warp-up');
+      }
+    }
+    if (staged && !vacShot && f.alt > 95000 && f.lit.length) {
+      vacShot = true;
+      await p.page.evaluate(() => { window.__OF.state.zoom = 0.6; });
+      await sleep(300);
+      await p.shot(id + '-vacuum-plume');
+      await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+    }
+    if (f.peri > 100000 && !f.auto) break;
+    if (f.exploded) break;
+    // Keep warping on the coast once the air is behind us.
+    if (f.alt > 95000 && f.warp < 50 && !f.lit.length) await p.press('warp-up');
+    last = f;
+  }
+  const f = await p.fs();
+  const early = samples.filter((s) => s.t < 90);
+  const rising = early.length > 4 && early[early.length - 1].alt > early[0].alt + 5000 && early[early.length - 1].spd > early[0].spd + 200;
+  check(device, area, id + ': altitude and speed rise through ascent', rising, early.length ? 'alt ' + (early[0].alt / 1000).toFixed(1) + '->' + (early[early.length - 1].alt / 1000).toFixed(1) + ' km, spd ' + early[0].spd.toFixed(0) + '->' + early[early.length - 1].spd.toFixed(0) : 'no samples');
+  check(device, area, id + ': stages in flight', staged, f.notes.filter((n) => /stag/i.test(n)).join(','));
+  check(device, area, id + ': reaches a stable orbit', f.peri > 100000 && !f.exploded, 'Ap ' + (f.apo / 1000).toFixed(0) + ' km, Pe ' + (f.peri / 1000).toFixed(0) + ' km');
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+  await sleep(400);
+  await p.shot(id + '-orbit');
+  await p.press('map');
+  await sleep(700);
+  await p.shot(id + '-orbit-map');
+  await p.press('map');
+  return { f, followed };
+}
+
+async function sectionOrbit(browser, device) {
+  const { ctx, p } = await openSession(browser, device);
+  await p.press('sandbox');
+  await flyToOrbit(p, device, 'aether', 'orbit', { follow: true });
+  const land = await p.page.evaluate(() => window.__OF.state.sim.log.landings.map((l) => l.kind));
+  check(device, 'orbit', 'drone-ship landing logged', land.includes('barge'), land.join(','));
+  check(device, 'orbit', 'no console errors', p.errors.length === 0, p.errors.join(' | '));
+  await ctx.close();
+}
+
+async function sectionFleet(browser, device) {
+  for (const id of ['heavy', 'colossus']) {
+    const { ctx, p } = await openSession(browser, device);
+    await p.press('sandbox');
+    const { f } = await flyToOrbit(p, device, id, 'fleet', { follow: true });
+    if (id === 'colossus') check(device, 'fleet', 'Colossus hot-stages', f.notes.includes('Hot staging'));
+    if (id === 'heavy') {
+      const st = await p.page.evaluate(() => window.__OF.state.sim.vessels.filter((v) => v.recTgt).map((v) => ({ k: v.recTgt.kind, landed: !!v.landed, x: !!v.exploded })));
+      check(device, 'fleet', 'Aether Heavy: both side boosters and the core land', st.length === 3 && st.every((s) => s.landed && !s.x), JSON.stringify(st));
+    }
+    check(device, 'fleet', id + ': no console errors', p.errors.length === 0, p.errors.join(' | '));
+    await ctx.close();
+  }
+}
+
+async function sectionSecrets(browser, device) {
+  const { ctx, p } = await openSession(browser, device, '&owner=NEILL5');
+  for (const id of ['nova', 'leviathan', 'helios', 'phantom', 'hook']) {
+    await p.page.evaluate(() => window.__OF.showTitle());
+    await p.press('hangar');
+    await p.press('fly-' + id);
+    const rev = await p.waitFor((i) => !!document.querySelector('[data-reveal="' + i + '"]'), id, 4000);
+    check(device, 'secrets', id + ': first-time reveal plays', rev);
+    if (rev) { await sleep(1300); await p.shot('reveal-' + id); await p.press('reveal-go'); }
+    let f = await p.fs();
+    check(device, 'secrets', id + ': loads and is selectable', f.profile === id, f.name);
+    let ok = false; let detail = '';
+    if (id === 'nova') {
+      await p.press('auto');
+      for (let i = 0; i < 3; i++) await p.press('warp-up');
+      let spikeLow = false; let nukeHigh = false;
+      const end = Date.now() + 300000;
+      while (Date.now() < end) {
+        await sleep(1000);
+        f = await p.fs();
+        if (f.alt < 15000 && f.lit.includes('engine-spike')) spikeLow = true;
+        if (f.alt > 45000 && f.lit.includes('engine-nuclear') && !f.lit.includes('engine-spike')) { nukeHigh = true; await p.shot('secret-nova-nuclear'); break; }
+        if (f.alt > 8000 && f.alt < 9500) await p.shot('secret-nova-spike');
+        if (f.exploded) break;
+      }
+      ok = spikeLow && nukeHigh; detail = 'spike low ' + spikeLow + ', nuclear high ' + nukeHigh;
+    } else if (id === 'leviathan') {
+      await p.press('auto');
+      await sleep(3500);
+      f = await p.fs();
+      await p.shot('secret-leviathan');
+      const a0 = f.alt; await sleep(6000); f = await p.fs();
+      ok = f.lit.filter((x) => x === 'engine-ring').length === 6 && f.alt > a0 + 50 && !f.exploded;
+      detail = f.lit.length + ' ring clusters lit, alt ' + a0.toFixed(0) + ' -> ' + f.alt.toFixed(0);
+    } else if (id === 'helios') {
+      const apo0 = f.apo;
+      await p.press('sail');
+      for (let i = 0; i < 6; i++) await p.press('warp-up');
+      await sleep(6000);
+      f = await p.fs();
+      await p.shot('secret-helios');
+      ok = f.sail && f.apo > apo0 + 2000;
+      detail = 'Ap ' + (apo0 / 1000).toFixed(1) + ' -> ' + (f.apo / 1000).toFixed(1) + ' km at ' + f.warp + 'x';
+    } else if (id === 'phantom') {
+      await p.press('auto');
+      await sleep(9000);
+      f = await p.fs();
+      await p.page.evaluate(() => { window.__OF.state.zoom = 0.7; });
+      await sleep(300);
+      await p.shot('secret-phantom');
+      ok = f.lit.includes('engine-fusion') && f.spd > 150 && !f.exploded;
+      detail = 'spd ' + f.spd.toFixed(0) + ' m/s';
+    } else if (id === 'hook') {
+      await p.press('throttle-max');
+      await sleep(5000);
+      const sp = (await p.fs()).hook;
+      await p.shot('secret-hook-spin');
+      await p.press('throttle-cut');
+      await p.press('release');
+      await sleep(800);
+      f = await p.fs();
+      await p.shot('secret-hook-release');
+      ok = sp && sp.spin > 0.05 && f.name === 'Fling';
+      detail = 'spin ' + (sp ? sp.spin.toFixed(3) : '-') + ' rad/s, now flying ' + f.name;
+    }
+    check(device, 'secrets', id + ': flies with its special feature', ok, detail);
+    await p.press('pause');
+    await p.press('exit');
+  }
+  check(device, 'secrets', 'no console errors', p.errors.length === 0, p.errors.join(' | '));
+  await ctx.close();
+}
+
+// ——————————————————— Run ———————————————————
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const t0 = Date.now();
+try {
+  for (const device of DEVICES) {
+    const run = async (name, fn) => {
+      if (!PARTS.has(name)) return;
+      try { await fn(browser, device); } catch (e) { check(device, name, 'section ran to the end', false, String(e && e.message || e).split('\n')[0]); }
+    };
+    await run('unlock', sectionUnlock);
+    await run('builder', sectionBuilder);
+    await run('controls', sectionControls);
+    await run('staging', sectionStaging);
+    await run('orbit', sectionOrbit);
+    await run('fleet', sectionFleet);
+    await run('secrets', sectionSecrets);
+  }
+} finally {
+  await browser.close();
+}
+const fails = results.filter((r) => !r.pass);
+fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify({ url: BASE, at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), results }, null, 2));
+console.log('\n' + (results.length - fails.length) + '/' + results.length + ' checks passed in ' + Math.round((Date.now() - t0) / 1000) + ' s against ' + BASE);
+if (fails.length) { console.log('FAILED:'); for (const f of fails) console.log('  [' + f.device + '] ' + f.area + ' / ' + f.name + '  ' + f.detail); }
+process.exit(fails.length ? 1 : 0);

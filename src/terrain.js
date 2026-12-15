@@ -68,6 +68,11 @@ export function reliefFor(kind, pads = []) {
   if (kind === 'earth') {
     return (a) => {
       if (nearPad(a, pads, 0.05)) return 18;
+      // Both launch sites face open water downrange (east), where the drone ship works.
+      for (const p of pads) {
+        const d = wrapPi(a - p);
+        if (d > 0.05 && d < 0.75) return d < 0.056 ? 18 - (d - 0.05) * 11000 : -50;
+      }
       const n = fbm(a * 2.15 + 1.7, 5);
       const n2 = noise1(a * 9.0 + 0.4);
       if (n < 0.5) return -50;

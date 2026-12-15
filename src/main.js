@@ -1,13 +1,14 @@
 import { makeBlueprint, BLUEPRINTS, blueprintUnlocked } from './rockets.js';
-import { analyze, openStackNodes, attachWithSymmetry, cloneBuild, removePart, autoStage } from './build.js';
-import { PARTS, partUnlocked, CATEGORIES } from './parts.js';
-import { createSim, launch, step, vehicleReadout, predictPath } from './sim.js';
-import { guideAscent } from './guidance.js';
+import { analyze, openStackNodes, attachWithSymmetry, cloneBuild, removePart, rotatePart, flipPart, autoStage, layout } from './build.js';
+import { PARTS, partUnlocked, CATEGORIES, getPart } from './parts.js';
+import { createSim, launch, step, vehicleReadout, predictPath, orbitInfo, switchVessel, clearance } from './sim.js';
+import { sampleHeight } from './terrain.js';
+import { guideRecovery, recoveryTarget, guideAuto, armRecovery, updateRecoveries } from './recovery.js';
 import { fmtMass, fmtDv, fmtDist, fmtSpeed } from './format.js';
 import { loadSave, writeSave, applyOwner, SECRET_IDS, secretOpen } from './save.js';
 import { MISSIONS, missionAvailable, evaluateFlight } from './missions.js';
 import { PLANETS } from './solar.js';
-import { createRenderer } from './renderer.js';
+import { createRenderer } from './render2d.js';
 
 const canvas = document.getElementById('view');
 const ui = document.getElementById('ui');
@@ -16,38 +17,33 @@ const renderer = createRenderer(canvas);
 const state = {
   screen: 'title',
   build: null,
+  buildSource: 'aether',
   sim: null,
-  cam: { x: 0, y: 0, zoom: 3 },
   t: 0,
   auto: false,
-  moonTaps: 0,
-  w: 1,
-  h: 1,
+  recover: false,
+  paused: false,
+  zoom: 1,
+  pan: { x: 0, y: 0 },
+  mapZoom: 1,
   save: loadSave(),
   category: 'Command',
+  selected: null,
+  drag: null,
+  undo: [],
+  keys: new Set(),
+  steerTouch: 0,
+  sandbox: true,
+  lastNote: 0,
 };
 
-function resize() {
-  state.w = window.innerWidth;
-  state.h = window.innerHeight;
-  renderer.resize(state.w, state.h, state.save.settings.quality);
-}
-resize();
-window.addEventListener('resize', resize);
-
 const paramsBoot = new URLSearchParams(location.search);
-if (paramsBoot.get('owner') === 'NEILL5') {
+if ((paramsBoot.get('owner') || '').toUpperCase() === 'NEILL5') {
   applyOwner(state.save);
   writeSave(state.save);
-  history.replaceState({}, '', location.pathname);
-}
-
-function render(dt) {
-  if (state.screen === 'map' && state.sim) {
-    const pred = predictPath(state.sim, state.sim.vessels[state.sim.active], 8000, 140);
-    state._orbitPts = pred.pts;
-  }
-  renderer.render(state, dt || 0.016);
+  const keep = new URLSearchParams(location.search);
+  keep.delete('owner');
+  history.replaceState({}, '', location.pathname + (keep.toString() ? '?' + keep : ''));
 }
 
 function el(tag, attrs = {}, kids = []) {
@@ -55,274 +51,698 @@ function el(tag, attrs = {}, kids = []) {
   for (const [k, v] of Object.entries(attrs)) {
     if (k === 'class') n.className = v;
     else if (k === 'html') n.innerHTML = v;
+    else if (k === 'text') n.textContent = v;
     else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2).toLowerCase(), v);
-    else if (v != null) n.setAttribute(k, v);
+    else if (v != null && v !== false) n.setAttribute(k, v);
   }
-  for (const c of kids) n.append(c);
+  for (const c of kids) if (c) n.append(c);
   return n;
 }
+function btn(label, action, fn, cls = '') {
+  const b = el('button', { class: 'btn ' + cls, 'data-action': action, type: 'button', html: label });
+  b.addEventListener('click', (e) => { e.stopPropagation(); fn(e); });
+  return b;
+}
+function haptic() { try { navigator.vibrate?.(8); } catch { /* none */ } }
 
+// ——————————————————— Title ———————————————————
 function showTitle() {
   state.screen = 'title';
+  state.sim = null;
   ui.innerHTML = '';
   const wrap = el('div', { class: 'title-wrap' }, [
-    el('p', { class: 'sub', html: 'A flight workshop' }),
-    el('h1', { class: 'logo', html: 'ORBIT FORGE' }),
-    el('p', { class: 'sub', html: 'Build. Launch. Return.' }),
+    el('p', { class: 'eyebrow', text: 'Build · Launch · Return' }),
+    el('h1', { class: 'logo', text: 'ORBIT FORGE' }),
   ]);
-  const actions = el('div', { class: 'title-actions' });
-  const add = (label, primary, fn) => {
-    const b = el('button', { class: primary ? 'primary' : '', 'data-action': label.toLowerCase(), html: label });
-    b.addEventListener('click', fn);
-    actions.append(b);
-  };
-  add('Sandbox', true, () => openBuilder(true));
-  add('Career', false, () => showCareer());
-  add('Hangar', false, () => showHangar());
-  const settings = el('button', { html: 'Settings', style: 'grid-column:1 / -1' });
-  settings.addEventListener('click', () => showSettings());
-  actions.append(settings);
-  ui.append(wrap, actions);
-  canvas.onclick = (ev) => {
-    if (state.screen !== 'title' || !renderer.hits.moon) return;
-    const m = renderer.hits.moon;
-    const pt = renderer.projectCss(m.x, m.y);
-    const dx = ev.clientX - pt.x;
-    const dy = ev.clientY - pt.y;
-    if (dx * dx + dy * dy < (m.cssR + 16) ** 2) {
-      state.save.moonTaps = (state.save.moonTaps || 0) + 1;
-      if (state.save.moonTaps >= 7) state.save.secrets.hook = state.save.secrets.hook || 'unlocked';
-      writeSave(state.save);
+  const menu = el('div', { class: 'title-menu' }, [
+    btn('Launch', 'sandbox', () => openBuilder(true), 'primary big'),
+    btn('Career', 'career', showCareer, 'big'),
+    btn('Secret Hangar', 'hangar', showHangar, 'big'),
+    btn('Settings', 'settings', () => showSettings(showTitle), 'big'),
+  ]);
+  ui.append(wrap, menu);
+}
+canvas.addEventListener('click', (ev) => {
+  if (state.screen !== 'title' || !renderer.hits.moon) return;
+  const m = renderer.hits.moon;
+  if (Math.hypot(ev.clientX - m.sx, ev.clientY - m.sy) < m.r + 16) {
+    state.save.moonTaps = (state.save.moonTaps || 0) + 1;
+    if (state.save.moonTaps >= 7 && !secretOpen(state.save, 'hook')) {
+      state.save.secrets.hook = 'unlocked';
+      toast('Something answered from the Moon. Check the Secret Hangar.');
     }
-  };
+    writeSave(state.save);
+  }
+});
+
+function sheet(title, onBack) {
+  ui.innerHTML = '';
+  const s = el('div', { class: 'sheet' });
+  const head = el('div', { class: 'sheet-head' }, [btn('‹ Back', 'back', onBack, 'ghost'), el('h2', { text: title })]);
+  const body = el('div', { class: 'sheet-body' });
+  s.append(head, body);
+  ui.append(s);
+  return body;
 }
 
 function showCareer() {
   state.screen = 'title';
-  ui.innerHTML = '';
-  const panel = el('div', { class: 'builder-top panel scroll', style: 'max-height:78vh;display:block;touch-action:pan-y' });
-  panel.append(el('p', { class: 'sub', html: 'Campaign' }));
+  const body = sheet('Career', showTitle);
   for (const m of MISSIONS) {
     const open = missionAvailable(m, state.save);
     const done = !!state.save.completed[m.id];
-    const b = el('button', {
-      html: `<b>${m.name}</b><small style="display:block;color:#93a0b8">${done ? 'Complete' : open ? m.detail : 'Locked'}</small>`,
-      style: 'width:100%;text-align:left;margin-top:8px',
-    });
-    if (open && !done) b.addEventListener('click', () => openBuilder(false));
-    panel.append(b);
+    const row = el('button', { class: 'card' + (open ? '' : ' locked'), type: 'button', 'data-mission': m.id }, [
+      el('b', { text: m.name }),
+      el('span', { text: done ? 'Complete' : open ? m.detail : 'Locked' }),
+    ]);
+    if (open) row.addEventListener('click', () => openBuilder(false));
+    body.append(row);
   }
-  const back = el('button', { html: 'Back', style: 'margin-top:10px' });
-  back.addEventListener('click', showTitle);
-  ui.append(panel, el('div', { class: 'builder-bottom' }, [back]));
 }
 
 const SECRET_COPY = {
-  nova: ['Nova Lance', 'Land on the barge running on fumes.'],
-  leviathan: ['Leviathan', 'Catch the heavy booster three times in a row.'],
-  helios: ['Helios', 'Visit every planet.'],
-  phantom: ['Phantom', 'Finish the campaign.'],
-  hook: ['Gravity Hook', 'A quiet secret on the title screen.'],
+  nova: ['Nova Lance', 'Land on the barge running on fumes.', 'A spaceplane: linear aerospike off the pad, nuclear torch above the air.'],
+  leviathan: ['Leviathan', 'Catch the heavy booster three times in a row.', 'Forty-two engines around a hollow ring.'],
+  helios: ['Helios', 'Visit every planet.', 'A light sail. Open it in orbit and ride sunlight outward.'],
+  phantom: ['Phantom', 'Finish the campaign.', 'A fusion torch. The exhaust is a wall of light.'],
+  hook: ['Gravity Hook', 'A quiet secret on the title screen.', 'Spin the cable, then let go at the right moment.'],
 };
 
 function showHangar() {
   state.screen = 'title';
-  ui.innerHTML = '';
-  const panel = el('div', { class: 'builder-top panel', style: 'max-height:80vh;overflow:auto;touch-action:pan-y' });
-  panel.append(el('p', { class: 'sub', html: 'Secret Hangar' }));
+  const body = sheet('Secret Hangar', showTitle);
   for (const id of SECRET_IDS) {
     const open = secretOpen(state.save, id);
-    const [name, hint] = SECRET_COPY[id];
-    const card = el('div', { class: 'panel', style: `margin-top:8px;${open ? '' : 'filter:brightness(0.35)'}` });
-    card.innerHTML = `<b>${open ? name : 'Unknown hull'}</b><div style="color:#93a0b8;font-size:13px;margin-top:4px">${open ? 'Unlocked. The reveal plays the first time you fly it.' : hint}</div>`;
+    const [name, hint, blurb] = SECRET_COPY[id];
+    const card = el('div', { class: 'card' + (open ? '' : ' locked'), 'data-secret': id }, [
+      el('b', { text: open ? name : 'Unknown hull' }),
+      el('span', { text: open ? blurb : hint }),
+    ]);
     if (open) {
-      const fly = el('button', { class: 'primary', html: 'Fly', style: 'margin-top:8px' });
-      fly.addEventListener('click', () => {
-        state.build = makeBlueprint(id);
-        startFlight();
-      });
-      card.append(fly);
+      card.append(el('div', { class: 'row' }, [
+        btn('Fly', 'fly-' + id, () => { state.build = makeBlueprint(id); state.buildSource = id; startFlight(); }, 'primary'),
+        btn('Open in builder', 'build-' + id, () => { openBuilder(true, id); }),
+      ]));
     }
-    panel.append(card);
+    body.append(card);
   }
-  const back = el('button', { html: 'Back' });
-  back.addEventListener('click', showTitle);
-  ui.append(panel, el('div', { class: 'builder-bottom' }, [back]));
 }
 
-function showSettings() {
-  state.screen = 'title';
-  ui.innerHTML = '';
-  const panel = el('div', { class: 'builder-top panel stack' });
-  panel.append(el('p', { class: 'sub', html: 'Settings' }));
-  const realistic = el('button', { html: `Realistic landings: ${state.save.settings.realistic ? 'On' : 'Off'}` });
-  realistic.addEventListener('click', () => {
-    state.save.settings.realistic = !state.save.settings.realistic;
+function showSettings(back) {
+  const prev = state.screen;
+  const body = sheet('Settings', () => { if (back) back(); });
+  const s = state.save.settings;
+  const toggle = (label, key, action) => {
+    const b = btn(label + ': ' + (s[key] ? 'On' : 'Off'), action, () => {
+      s[key] = !s[key];
+      writeSave(state.save);
+      b.innerHTML = label + ': ' + (s[key] ? 'On' : 'Off');
+      if (key === 'realistic' && state.sim) state.sim.realistic = s.realistic;
+    }, 'wide');
+    return b;
+  };
+  body.append(el('p', { class: 'note', text: 'Hover is on by default. Realistic landings use the real minimum throttle, so the booster cannot hover and you must time a hoverslam.' }));
+  body.append(toggle('Realistic landings', 'realistic', 'toggle-realistic'));
+  body.append(toggle('Camera shake', 'shake', 'toggle-shake'));
+  const qual = btn('Graphics: ' + s.quality, 'quality', () => {
+    const order = ['high', 'medium', 'low'];
+    s.quality = order[(order.indexOf(s.quality) + 1) % order.length];
     writeSave(state.save);
-    realistic.textContent = `Realistic landings: ${state.save.settings.realistic ? 'On' : 'Off'}`;
-  });
-  const code = document.createElement('input');
-  code.placeholder = 'Program code';
-  code.setAttribute('aria-label', 'Program code');
-  code.style.cssText = 'min-height:48px;border-radius:12px;border:1px solid rgba(232,238,248,0.14);background:#10141c;color:#e8eef8;padding:0 12px;font:inherit';
-  const unlock = el('button', { html: 'Enter code' });
-  unlock.addEventListener('click', () => {
-    if (code.value.trim() === 'NEILL5') {
+    qual.innerHTML = 'Graphics: ' + s.quality;
+  }, 'wide');
+  body.append(qual);
+  const code = el('input', { placeholder: 'Program code', 'aria-label': 'Program code', 'data-field': 'code', autocapitalize: 'characters', autocomplete: 'off' });
+  const unlock = btn('Enter code', 'enter-code', () => {
+    if (code.value.trim().toUpperCase() === 'NEILL5') {
       applyOwner(state.save);
       writeSave(state.save);
-      unlock.textContent = 'Hangar opened';
-    } else unlock.textContent = 'No match';
-  });
-  panel.append(realistic, code, unlock);
-  const back = el('button', { html: 'Back' });
-  back.addEventListener('click', showTitle);
-  ui.append(panel, el('div', { class: 'builder-bottom' }, [back]));
+      unlock.innerHTML = 'Secret Hangar unlocked';
+    } else unlock.innerHTML = 'No match';
+  }, 'wide');
+  body.append(el('div', { class: 'code-row' }, [code, unlock]));
+  void prev;
 }
 
-function openBuilder(sandbox) {
+// ——————————————————— Builder ———————————————————
+function stagesOf(build) {
+  try { return analyze(build); } catch { return null; }
+}
+
+function openBuilder(sandbox, blueprintId) {
   state.screen = 'builder';
-  state.sandbox = sandbox;
-  state.build = makeBlueprint('aether');
-  const stats = analyze(state.build);
+  state.sim = null;
+  state.sandbox = sandbox !== false;
+  if (blueprintId) { state.build = makeBlueprint(blueprintId); state.buildSource = blueprintId; state.undo = []; }
+  if (!state.build || !state.build.parts?.length) { state.build = makeBlueprint(state.buildSource || 'aether'); }
+  state.selected = null;
+  renderBuilderUI();
+}
+
+function renderBuilderUI() {
   ui.innerHTML = '';
-  const top = el('div', { class: 'builder-top panel' });
-  top.innerHTML = `<div class="stats">
-    <div><b>${fmtMass(stats.wet)}</b><span>Mass</span></div>
-    <div><b>${stats.rows[0] ? stats.rows[0].twr.toFixed(2) : '—'}</b><span>TWR</span></div>
-    <div><b>${fmtDv(stats.totalVac)}</b><span>Vacuum</span></div>
-    <div><b>${Math.round(stats.height)} m</b><span>Height</span></div>
-  </div>`;
-  const bottom = el('div', { class: 'builder-bottom' });
-  const row = el('div', { class: 'row' });
-  const launch = el('button', { class: 'primary', 'data-action': 'launch', html: 'Launch' });
-  launch.addEventListener('click', () => startFlight());
-  const back = el('button', { html: 'Back' });
-  back.addEventListener('click', showTitle);
-  row.append(back, launch);
-  const chips = el('div', { class: 'scroll panel', style: 'margin-bottom:8px' });
-  const gate = { ...state.save, sandbox: !!sandbox };
-  const cats = el('div', { class: 'scroll', style: 'margin-bottom:8px' });
+  const stats = stagesOf(state.build);
+  const top = el('div', { class: 'b-top' });
+  top.append(
+    el('div', { class: 'row' }, [
+      btn('‹', 'back', showTitle, 'ghost icon'),
+      el('div', { class: 'b-name' }, [el('b', { text: state.build.name || 'Untitled' }), el('span', { text: state.sandbox ? 'Sandbox' : 'Career' })]),
+      el('div', { class: 'grow' }),
+      btn('Rockets', 'rockets', showPicker, ''),
+      btn('Save', 'save-design', saveDesign, ''),
+      btn('Launch', 'launch', () => startFlight(), 'primary'),
+    ]),
+    el('div', { class: 'stats' }, stats ? [
+      stat(fmtMass(stats.wet), 'Mass'),
+      stat(stats.rows[0] ? stats.rows[0].twr.toFixed(2) : '—', 'Liftoff TWR'),
+      stat(fmtDv(stats.totalVac), 'Δv vac'),
+      stat(Math.round(stats.height) + ' m', 'Height'),
+      stat(String(stats.rows.length), 'Stages'),
+    ] : []),
+  );
+  const tools = el('div', { class: 'b-tools' });
+  if (state.selected) {
+    tools.append(
+      btn('Rotate', 'rotate', () => { pushUndo(); rotatePart(state.build, state.selected, Math.PI / 2); renderBuilderUI(); }),
+      btn('Flip', 'flip', () => { pushUndo(); flipPart(state.build, state.selected); renderBuilderUI(); }),
+      btn('Delete', 'delete', () => { pushUndo(); removePart(state.build, state.selected); state.selected = null; autoStage(state.build); renderBuilderUI(); }, 'danger'),
+      btn('Done', 'deselect', () => { state.selected = null; renderBuilderUI(); }),
+    );
+  }
+  tools.append(btn('Undo', 'undo', () => { const b = state.undo.pop(); if (b) { state.build = b; state.selected = null; renderBuilderUI(); } }));
+  const bottom = el('div', { class: 'b-bottom' });
+  const cats = el('div', { class: 'cats' });
   for (const cat of CATEGORIES) {
-    const b = el('button', { class: state.category === cat ? 'primary' : '', html: cat });
-    b.addEventListener('click', () => { state.category = cat; openBuilder(sandbox); });
-    cats.append(b);
+    cats.append(btn(cat, 'cat-' + cat.toLowerCase(), () => { state.category = cat; renderBuilderUI(); }, state.category === cat ? 'tab on' : 'tab'));
   }
+  const tray = el('div', { class: 'tray' });
+  const gate = { ...state.save, sandbox: state.sandbox };
   for (const part of PARTS.filter((p) => partUnlocked(p, gate) && p.category === state.category)) {
-    const chip = el('button', { class: 'part-chip' });
-    const img = document.createElement('img');
-    img.src = renderer.icons.get(part.id);
-    img.alt = '';
-    chip.append(img, document.createTextNode(part.name));
+    const chip = el('div', { class: 'chip', 'data-part': part.id, role: 'button', tabindex: '0' });
+    const img = el('img', { src: renderer.icons.get(part.id) || '', alt: '', draggable: 'false' });
+    chip.append(img, el('span', { text: part.name }));
     chip.addEventListener('pointerdown', (ev) => startPartDrag(ev, part.id));
-    chips.append(chip);
+    tray.append(chip);
   }
-  bottom.append(cats);
-  bottom.append(chips, row);
-  ui.append(top, bottom);
+  bottom.append(cats, tray);
+  ui.append(top, tools, bottom);
+  requestAnimationFrame(() => {
+    const tb = top.getBoundingClientRect();
+    const bb = bottom.getBoundingClientRect();
+    state.builderInsets = { top: tb.bottom + 50, bottom: window.innerHeight - bb.top + 16 };
+  });
+}
+function stat(v, k) { return el('div', {}, [el('b', { text: v }), el('span', { text: k })]); }
+function pushUndo() { state.undo.push(cloneBuild(state.build)); if (state.undo.length > 40) state.undo.shift(); }
+
+function saveDesign() {
+  const name = (state.build.name || 'Design').replace(/ \(saved.*\)$/, '');
+  const copy = cloneBuild(state.build);
+  copy.name = name;
+  const designs = state.save.designs.filter((d) => d.name !== name);
+  designs.unshift(copy);
+  state.save.designs = designs.slice(0, 20);
+  writeSave(state.save);
+  toast('Saved "' + name + '"');
 }
 
-function startFlight() {
-  state.screen = 'flight';
-  state.sim = createSim({ cinematics: false, realistic: !!state.save.settings.realistic });
-  state.sim.realistic = !!state.save.settings.realistic;
-  launch(state.sim, state.build || makeBlueprint('aether'), state.siteId || 'meridian');
-  state.sim.input.throttle = 1;
-  state.sim.input.sas = 'radial';
-  state.auto = true;
-  ui.innerHTML = '';
-  const top = el('div', { class: 'hud-top panel flight-readout', id: 'readout' });
-  const bottom = el('div', { class: 'hud-bottom controls' });
-  bottom.innerHTML = `<div class="stick" data-control="stick"><div class="knob"></div></div>
-    <button class="stage primary" data-action="stage">STAGE</button>
-    <div class="throttle" data-control="throttle"><i></i></div>`;
-  bottom.querySelector('[data-action="stage"]').addEventListener('click', () => state.sim?.commands.push('stage'));
-  const knob = bottom.querySelector('.knob');
-  const stick = bottom.querySelector('.stick');
-  stick.addEventListener('pointerdown', (e) => dragControl(e, stick, (x, y) => {
-    state.auto = false;
-    state.sim.input.stickX = x;
-    state.sim.input.point = null;
-    knob.style.transform = `translate(${x * 28}px, ${y * 28}px)`;
-  }, () => { state.sim.input.stickX = 0; knob.style.transform = ''; }));
-  const handle = bottom.querySelector('.throttle i');
-  const throttle = bottom.querySelector('.throttle');
-  throttle.addEventListener('pointerdown', (e) => dragControl(e, throttle, (_x, y) => {
-    state.auto = false;
-    const t = Math.max(0, Math.min(1, 1 - (y + 1) / 2));
-    state.sim.input.throttle = t;
-    handle.style.bottom = `${10 + t * 130}px`;
-  }));
-  const tools = el('div', { class: 'row', style: 'position:absolute;left:16px;top:72px;gap:14px' });
-  const mapB = el('button', { html: 'Map' });
-  mapB.addEventListener('click', () => { state.screen = state.screen === 'map' ? 'flight' : 'map'; });
-  const warpB = el('button', { html: 'Warp' });
-  warpB.addEventListener('click', () => state.sim?.commands.push('warp+'));
-  const gearB = el('button', { html: 'Gear' });
-  gearB.addEventListener('click', () => state.sim?.commands.push('gear'));
-  const sasB = el('button', { html: 'SAS' });
-  sasB.addEventListener('click', () => state.sim?.commands.push('sas'));
-  const saveB = el('button', { html: 'Save' });
-  saveB.addEventListener('click', () => {
-    try { state.quick = JSON.stringify({ vessels: state.sim.vessels, active: state.sim.active, t: state.sim.t, log: state.sim.log }); } catch { /* ignore */ }
+function showPicker() {
+  const body = sheet('Choose a rocket', renderBuilderUI);
+  const gate = { ...state.save, sandbox: state.sandbox };
+  const groups = {};
+  for (const bp of BLUEPRINTS) {
+    if (bp.secret && !secretOpen(state.save, bp.secret)) continue;
+    (groups[bp.category] ||= []).push(bp);
+  }
+  for (const [cat, list] of Object.entries(groups)) {
+    body.append(el('p', { class: 'eyebrow', text: cat }));
+    for (const bp of list) {
+      const open = blueprintUnlocked(bp, gate);
+      let info = '';
+      try { const st = analyze(makeBlueprint(bp.id)); info = Math.round(st.height) + ' m · ' + fmtMass(st.wet) + ' · Δv ' + fmtDv(st.totalVac); } catch { info = ''; }
+      const card = el('button', { class: 'card' + (open ? '' : ' locked'), type: 'button', 'data-blueprint': bp.id }, [
+        el('b', { text: bp.name }), el('span', { text: open ? info : 'Locked in career' }),
+      ]);
+      if (open) card.addEventListener('click', () => { state.build = makeBlueprint(bp.id); state.buildSource = bp.id; state.undo = []; renderBuilderUI(); });
+      body.append(card);
+    }
+  }
+  if (state.save.designs.length) {
+    body.append(el('p', { class: 'eyebrow', text: 'Saved designs' }));
+    state.save.designs.forEach((d, i) => {
+      const card = el('button', { class: 'card', type: 'button', 'data-design': String(i) }, [el('b', { text: d.name }), el('span', { text: d.parts.length + ' parts' })]);
+      card.addEventListener('click', () => { state.build = cloneBuild(d); state.undo = []; renderBuilderUI(); });
+      body.append(card);
+    });
+  }
+  body.append(el('p', { class: 'eyebrow', text: 'Blank' }));
+  const blank = el('button', { class: 'card', type: 'button', 'data-blueprint': 'blank' }, [el('b', { text: 'Start from a capsule' }), el('span', { text: 'One pod. Drag parts onto it.' })]);
+  blank.addEventListener('click', () => {
+    const b = { parts: [], root: null, symmetry: 2, name: 'New rocket' };
+    attachWithSymmetry(b, 'pod-pioneer', null, null, null, 0);
+    state.build = b; state.undo = []; renderBuilderUI();
   });
-  const loadB = el('button', { html: 'Load' });
-  loadB.addEventListener('click', () => {
-    if (!state.quick || !state.sim) return;
-    try {
-      const data = JSON.parse(state.quick);
-      state.sim.vessels = data.vessels;
-      state.sim.active = data.active;
-      state.sim.t = data.t;
-      state.sim.log = data.log;
-    } catch { /* ignore */ }
-  });
-  tools.append(mapB, warpB, gearB, sasB, saveB, loadB);
-  ui.append(top, bottom, tools);
+  body.append(blank);
 }
 
-function updateReadout() {
-  const node = document.getElementById('readout');
-  if (!node || !state.sim) return;
-  const r = vehicleReadout(state.sim);
-  if (!r) return;
-  node.innerHTML = `<div><b>${fmtDist(r.alt)}</b><span>Alt</span></div>
-    <div><b>${fmtSpeed(r.speed)}</b><span>${r.alt > 80000 ? 'Speed · scaled' : 'Speed'}</span></div>
-    <div><b>${Number.isFinite(r.apo) && r.apo > 0 && r.apo < 5e7 ? fmtDist(r.apo) : 'Ballistic'}</b><span>Apo</span></div>
-    <div><b>${Math.round((state.sim.input.throttle || 0) * 100)}%</b><span>Throttle</span></div>`;
+function nodeDir(n) {
+  if (Math.abs(n.ny) >= Math.abs(n.nx)) return n.ny >= 0 ? 'up' : 'down';
+  return n.nx >= 0 ? 'right' : 'left';
+}
+const OPP = { up: 'down', down: 'up', left: 'right', right: 'left' };
+function childNodeFor(def, n) {
+  const want = OPP[nodeDir(n)];
+  return def.nodes.find((nd) => nd.dir === want) || (n.kind === 'radial' ? def.nodes.find((nd) => nd.kind === 'radial') : null) || def.nodes[0];
+}
+function legalNodes(defId) {
+  const def = getPart(defId);
+  const radialOnly = ['fin', 'grid', 'grid-h', 'leg', 'rcs', 'solar', 'flap', 'wing', 'radial'].includes(def.shape);
+  return openStackNodes(state.build).filter((n) => (radialOnly ? n.kind === 'radial' : true));
+}
+function tryAttach(build, defId, n) {
+  const def = getPart(defId);
+  const child = childNodeFor(def, n);
+  return attachWithSymmetry(build, defId, n.partUid, n.nodeId, child.id, 0);
 }
 
 function startPartDrag(ev, defId) {
-  const def = PARTS.find((p) => p.id === defId);
-  const up = (e) => {
-    window.removeEventListener('pointerup', up);
-    if (!state.build) return;
-    const world = renderer.unproject(e.clientX, e.clientY);
-    let best = null;
-    let bestD = 22;
-    for (const n of openStackNodes(state.build)) {
-      const d = Math.hypot(n.x - world.x, n.y - world.y);
+  ev.preventDefault();
+  const startX = ev.clientX; const startY = ev.clientY;
+  let moved = false;
+  const nodes = legalNodes(defId);
+  state.drag = { defId, sx: startX, sy: startY, nodes, snap: null, ghost: null };
+  const move = (e) => {
+    if (Math.hypot(e.clientX - startX, e.clientY - startY) > 8) moved = true;
+    state.drag.sx = e.clientX; state.drag.sy = e.clientY;
+    const w = renderer.unproject(e.clientX, e.clientY);
+    let best = null; let bestD = 70 / renderer.view.s;
+    for (const n of nodes) {
+      const d = Math.hypot(n.x - w.x, n.y - w.y);
       if (d < bestD) { best = n; bestD = d; }
     }
-    if (!best) return;
-    const dir = Math.abs(nxy(best)) > 0.5 ? nxy(best) : 'down';
-    const opposite = { up: 'down', down: 'up', left: 'right', right: 'left' };
-    const child = def.nodes.find((nd) => nd.dir === opposite[dir]) || def.nodes[0];
-    state.undo = state.undo || [];
-    state.undo.push(cloneBuild(state.build));
-    try {
-      attachWithSymmetry(state.build, defId, best.partUid, best.nodeId, child.id, 0);
-      autoStage(state.build);
-    } catch { /* snap missed a legal node */ }
-    openBuilder(state.sandbox);
+    if (best !== state.drag.snap) {
+      state.drag.snap = best;
+      state.drag.ghost = null;
+      if (best) {
+        try {
+          const clone = cloneBuild(state.build);
+          const added = tryAttach(clone, defId, best);
+          layout(clone);
+          const np = clone.parts.find((p) => p.uid === added[0].uid) || clone.parts[clone.parts.length - 1];
+          state.drag.ghost = { x: np.wx, y: np.wy };
+          state.drag.ghostRot = np.wrot || 0;
+          if (Math.abs(Math.abs(state.drag.ghostRot) - Math.PI) < 0.02) state.drag.ghostRot = 0;
+        } catch { state.drag.snap = null; }
+      }
+    }
   };
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    const drag = state.drag;
+    state.drag = null;
+    let target = drag?.snap;
+    if (!moved) {
+      // Tap: attach to the most sensible open node (bottom of the stack, or the sides for radial parts).
+      const sorted = [...nodes].sort((a, b) => a.y - b.y);
+      target = getPart(defId).engine ? sorted.find((n) => nodeDir(n) === 'down') : sorted.find((n) => nodeDir(n) === 'down') || sorted.find((n) => n.kind === 'radial');
+      if (getPart(defId).category === 'Aero' || getPart(defId).category === 'Ground') target = sorted.find((n) => n.kind === 'radial') || target;
+    }
+    if (!target) { if (moved) toast('Drop it on a glowing node'); renderBuilderUI(); return; }
+    pushUndo();
+    try {
+      tryAttach(state.build, defId, target);
+      autoStage(state.build);
+      haptic();
+    } catch { state.undo.pop(); toast('That part does not fit there'); }
+    renderBuilderUI();
+  };
+  window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
-  ev.preventDefault();
-}
-function nxy(node) {
-  if (Math.abs(node.ny) >= Math.abs(node.nx)) return node.ny >= 0 ? 'up' : 'down';
-  return node.nx >= 0 ? 'right' : 'left';
+  window.addEventListener('pointercancel', up);
 }
 
+// Tap a placed part to select it.
+canvas.addEventListener('pointerup', (ev) => {
+  if (state.screen !== 'builder' || state.drag || canvasGesture.moved) return;
+  const w = renderer.unproject(ev.clientX, ev.clientY);
+  layout(state.build);
+  let best = null; let bestA = Infinity;
+  for (const p of state.build.parts) {
+    const d = getPart(p.defId);
+    if (Math.abs(w.x - p.wx) < d.w / 2 + 0.3 && Math.abs(w.y - p.wy) < d.h / 2 + 0.3) {
+      const area = d.w * d.h;
+      if (area < bestA) { best = p; bestA = area; }
+    }
+  }
+  state.selected = best ? best.uid : null;
+  renderBuilderUI();
+});
+
+// ——————————————————— Flight ———————————————————
+function startFlight() {
+  if (!state.build) state.build = makeBlueprint('aether');
+  state.screen = 'flight';
+  state.paused = false;
+  state.auto = false;
+  state.recover = false;
+  state.zoom = 1;
+  state.pan = { x: 0, y: 0 };
+  state.mapZoom = 1;
+  state.lastNote = 0;
+  renderer.reset?.();
+  const site = state.build.site || 'meridian';
+  state.sim = createSim({ cinematics: true, realistic: !!state.save.settings.realistic, siteId: site });
+  state.sim._runId = Math.random();
+  launch(state.sim, state.build, site);
+  const sim = state.sim;
+  sim.input.throttle = 0;
+  sim.input.sas = 'hold';
+  sim.input.rcs = false;
+  const v = sim.vessels[0];
+  v.holdAngle = v.angle;
+  const profile = state.build.profile;
+  if (profile === 'helios') {
+    // A sail cannot lift itself off the ground: Helios starts on a parking orbit.
+    const body = sim.system.earth;
+    const rr = body.radius + 180000;
+    const sp = Math.sqrt(body.mu / rr);
+    const ang = sim.launchAngle;
+    v.x = Math.cos(ang) * rr; v.y = Math.sin(ang) * rr;
+    v.vx = -Math.sin(ang) * sp; v.vy = Math.cos(ang) * sp;
+    sim.input.sas = 'prograde';
+  }
+  buildHud();
+  const id = state.buildSource;
+  if (SECRET_IDS.includes(id) && state.save.secrets[id] === 'unlocked') reveal(id);
+}
+
+function reveal(id) {
+  state.paused = true;
+  const [name, , blurb] = SECRET_COPY[id];
+  const ov = el('div', { class: 'reveal', 'data-reveal': id }, [
+    el('p', { class: 'eyebrow', text: 'Secret Hangar' }),
+    el('h1', { text: name }),
+    el('p', { text: blurb }),
+    btn('Fly it', 'reveal-go', () => { ov.remove(); state.paused = false; }, 'primary big'),
+  ]);
+  ui.append(ov);
+  state.save.secrets[id] = 'seen';
+  writeSave(state.save);
+}
+
+function hold(button, onDown, onUp) {
+  const down = (e) => { e.preventDefault(); e.stopPropagation(); button.setPointerCapture?.(e.pointerId); button.classList.add('held'); onDown(); haptic(); };
+  const upf = (e) => { e.stopPropagation(); if (!button.classList.contains('held')) return; button.classList.remove('held'); onUp(); };
+  button.addEventListener('pointerdown', down);
+  button.addEventListener('pointerup', upf);
+  button.addEventListener('pointercancel', upf);
+  button.addEventListener('lostpointercapture', upf);
+}
+
+function switchCraft(sim) {
+  const was = sim.vessels[sim.active];
+  // Leaving a craft that is flying itself: it keeps its flight computer.
+  if (was && state.auto && !was.exploded) {
+    was.autoAscent = true;
+    was.autoInput = { ...sim.input, point: sim.input.point };
+  }
+  state.auto = false;
+  state.recover = false;
+  switchVessel(sim, 1);
+  const nv = sim.vessels[sim.active];
+  nv.holdAngle = nv.angle;
+  state.pan = { x: 0, y: 0 };
+  if (nv.autoAscent) { nv.autoAscent = false; state.auto = true; }
+  else if (nv.autoInput && nv.recTgt && !nv.landed && !nv.caught) { state.recover = true; sim.input.throttle = nv.autoInput.throttle; }
+  if (sim.input.sas === 'off' && !state.auto && !state.recover) sim.input.sas = 'hold';
+  toast('Flying: ' + (nv.name || 'craft'));
+}
+
+function setThrottle(t, manual = true) {
+  if (!state.sim) return;
+  state.sim.input.throttle = Math.max(0, Math.min(1, t));
+  if (manual && state.auto) setAuto(false);
+  if (manual && state.recover) { state.recover = false; const v = state.sim.vessels[state.sim.active]; if (v) v.autoInput = null; }
+}
+function setAuto(on) {
+  state.auto = on;
+  if (on) state.recover = false;
+  if (!on && state.sim) {
+    state.sim.input.point = null;
+    if (state.sim.input.sas === 'off') state.sim.input.sas = 'hold';
+    const v = state.sim.vessels[state.sim.active];
+    if (v) v.holdAngle = v.angle;
+  }
+}
+
+function buildHud() {
+  ui.innerHTML = '';
+  const top = el('div', { class: 'hud-top', id: 'telemetry' });
+  const right = el('div', { class: 'hud-tr' }, [
+    btn('Map', 'map', toggleMap),
+    el('div', { class: 'warp' }, [btn('−', 'warp-down', () => cmd('warp-'), 'sq'), el('b', { id: 'warp', text: '1×' }), btn('+', 'warp-up', () => cmd('warp+'), 'sq')]),
+    el('div', { class: 'warp' }, [btn('−', 'zoom-out', () => zoomBy(1.35), 'sq'), el('b', { text: 'Zoom' }), btn('+', 'zoom-in', () => zoomBy(1 / 1.35), 'sq')]),
+    btn('II', 'pause', showPause, 'sq'),
+  ]);
+  const left = el('div', { class: 'hud-left' });
+  const steerL = el('button', { class: 'steer', type: 'button', 'data-action': 'steer-left', 'aria-label': 'Rotate left', html: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
+  const steerR = el('button', { class: 'steer', type: 'button', 'data-action': 'steer-right', 'aria-label': 'Rotate right', html: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
+  hold(steerL, () => { state.steerTouch = 1; if (state.auto) setAuto(false); }, () => { state.steerTouch = 0; });
+  hold(steerR, () => { state.steerTouch = -1; if (state.auto) setAuto(false); }, () => { state.steerTouch = 0; });
+  left.append(
+    el('div', { class: 'row' }, [steerL, steerR]),
+    el('div', { class: 'row' }, [
+      btn('SAS', 'sas', () => cmd('sas'), 'pill'),
+      btn('Auto ascent', 'auto', () => setAuto(!state.auto), 'pill'),
+    ]),
+  );
+  const extra = el('div', { class: 'hud-extra', id: 'extra' });
+  const slider = el('div', { class: 'throttle', 'data-control': 'throttle', role: 'slider', 'aria-label': 'Throttle' }, [el('div', { class: 'fill' }), el('div', { class: 'knob' }), el('span', { class: 'pct', text: '0%' })]);
+  slider.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    slider.setPointerCapture?.(e.pointerId);
+    const apply = (ev) => {
+      const r = slider.getBoundingClientRect();
+      setThrottle(1 - (ev.clientY - r.top) / r.height);
+    };
+    apply(e);
+    const mv = (ev) => apply(ev);
+    const end = () => { slider.removeEventListener('pointermove', mv); };
+    slider.addEventListener('pointermove', mv);
+    slider.addEventListener('pointerup', end, { once: true });
+    slider.addEventListener('pointercancel', end, { once: true });
+  });
+  const rightCol = el('div', { class: 'hud-right' }, [
+    el('div', { class: 'col' }, [btn('Max', 'throttle-max', () => setThrottle(1), 'pill'), btn('Cut', 'throttle-cut', () => setThrottle(0), 'pill')]),
+    slider,
+  ]);
+  const stage = btn('Stage', 'stage', () => { cmd('stage'); haptic(); }, 'stage');
+  const toastEl = el('div', { class: 'toast', id: 'toast' });
+  const hint = el('div', { class: 'hint', id: 'hint', html: matchMedia('(pointer: coarse)').matches ? 'Slide the throttle up to lift off' : 'Throttle: <b>Shift</b>/<b>Ctrl</b> or <b>W</b>/<b>S</b> · Max <b>Z</b> · Steer <b>A</b>/<b>D</b> · Stage <b>Space</b> · Map <b>M</b>' });
+  ui.append(top, right, left, rightCol, stage, extra, toastEl, hint);
+  updateHud(true);
+}
+
+function cmd(c) { state.sim?.commands.push(c); }
+function zoomBy(k) {
+  if (state.screen === 'map') state.mapZoom = Math.max(0.05, Math.min(400, state.mapZoom / k));
+  else if (state.screen === 'builder') state.buildZoom = Math.max(0.3, Math.min(6, (state.buildZoom || 1) / k));
+  else state.zoom = Math.max(0.12, Math.min(30000, state.zoom * k));
+}
+function toggleMap() {
+  if (!state.sim) return;
+  state.screen = state.screen === 'map' ? 'flight' : 'map';
+  updateHud(true);
+}
+
+function showPause() {
+  state.paused = true;
+  const ov = el('div', { class: 'pause', 'data-overlay': 'pause' });
+  const close = () => { ov.remove(); state.paused = false; };
+  ov.append(el('div', { class: 'pause-card' }, [
+    el('h2', { text: 'Paused' }),
+    btn('Resume', 'resume', close, 'primary wide'),
+    btn('Restart flight', 'restart', () => { ov.remove(); startFlight(); }, 'wide'),
+    btn('Back to builder', 'to-builder', () => { ov.remove(); openBuilder(state.sandbox); }, 'wide'),
+    btn('Settings', 'pause-settings', () => { ov.remove(); showSettings(() => { buildHud(); state.paused = false; state.screen = 'flight'; }); }, 'wide'),
+    btn('Exit to title', 'exit', () => { ov.remove(); showTitle(); }, 'wide'),
+  ]));
+  ui.append(ov);
+}
+
+let toastTimer = 0;
+function toast(text) {
+  let t = document.getElementById('toast');
+  if (!t) { t = el('div', { class: 'toast', id: 'toast' }); ui.append(t); }
+  t.textContent = text;
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), 2600);
+}
+
+function cell(v, k, cls = '') { return '<div class="' + cls + '"><b>' + v + '</b><span>' + k + '</span></div>'; }
+
+function updateHud(force) {
+  const sim = state.sim;
+  const tele = document.getElementById('telemetry');
+  if (!sim || !tele) return;
+  const r = vehicleReadout(sim);
+  if (!r) return;
+  const info = orbitInfo(sim);
+  const ap = info && !info.hyperbolic && Number.isFinite(r.apo) && r.apo > -r.alt && r.apo < 5e7 ? fmtDist(r.apo) : '—';
+  const pe = info && !info.hyperbolic && r.peri > -sim.system[r.soi].radius * 0.9 ? (r.peri < 0 ? 'Suborbital' : fmtDist(r.peri)) : '—';
+  const fuelPct = r.fuelMax > 0 ? Math.round((r.fuel / r.fuelMax) * 100) : 0;
+  // Altitude like a launch webcast: from the ground under the vehicle's base while low, sea level above.
+  const av = sim.vessels[sim.active];
+  let shownAlt = r.alt;
+  if (av) {
+    const bd = sim.system[av.soi];
+    const gh = bd.terrain ? Math.max(0, sampleHeight(bd.terrain, Math.atan2(av.y, av.x))) : 0;
+    shownAlt = r.alt - clearance(av) - (r.alt < 30000 ? gh : 0);
+  }
+  tele.innerHTML = cell(fmtDist(Math.max(0, shownAlt)), 'Altitude') + cell(fmtSpeed(r.speed), r.alt > 70000 ? 'Speed · scaled' : 'Speed')
+    + cell((r.vrad >= 0 ? '+' : '') + Math.round(r.vrad) + ' m/s', 'Vertical') + cell(ap, 'Apoapsis', 'ap') + cell(pe, 'Periapsis', 'pe')
+    + cell(Math.round((sim.input.throttle || 0) * 100) + '%', 'Throttle') + cell(fuelPct + '%', 'Fuel');
+  const pct = Math.round((sim.input.throttle || 0) * 100);
+  const sl = document.querySelector('.throttle');
+  if (sl) {
+    sl.querySelector('.fill').style.height = pct + '%';
+    sl.querySelector('.knob').style.bottom = 'calc(' + pct + '% - 14px)';
+    sl.querySelector('.pct').textContent = pct + '%';
+  }
+  const warp = document.getElementById('warp');
+  if (warp) warp.textContent = sim.warp + '×';
+  const sas = document.querySelector('[data-action="sas"]');
+  if (sas) { sas.innerHTML = 'SAS: ' + (state.auto ? 'auto' : sim.input.sas); sas.classList.toggle('on', sim.input.sas !== 'off'); }
+  const auto = document.querySelector('[data-action="auto"]');
+  if (auto) auto.classList.toggle('on', state.auto);
+  const mapB = document.querySelector('[data-action="map"]');
+  if (mapB) mapB.classList.toggle('on', state.screen === 'map');
+  // Context buttons.
+  const extra = document.getElementById('extra');
+  const v = sim.vessels[sim.active];
+  const wants = [];
+  if (v && v.parts.some((p) => !p.gone && getPart(p.defId).leg)) wants.push(['gear', v.gear ? 'Legs up' : 'Legs down', () => cmd('gear')]);
+  if (r.presets && r.presets.length > 1) wants.push(['engines', 'Engines: ' + r.bells, () => cmd('engines')]);
+  const others = sim.vessels.filter((o) => o !== v && !o.exploded);
+  if (others.length) wants.push(['switch', 'Switch craft', () => switchCraft(sim)]);
+  if (v && (v.sepT != null || r.vrad < -5) && !v.landed && recoveryTarget(sim, v)) wants.push(['land', state.recover ? 'Landing…' : 'Auto land', () => { state.recover = !state.recover; state.auto = false; }]);
+  if (v && v.profile === 'helios') wants.push(['sail', v.sail ? 'Furl sail' : 'Open sail', () => cmd('sail')]);
+  if (v && v.hook && !v.hook.released) {
+    wants.push(['release', 'Release', () => cmd('release')]);
+  }
+  if (v && v.chute != null && v.parts.some((p) => !p.gone && getPart(p.defId).chute)) wants.push(['chute', 'Chutes', () => cmd('chute')]);
+  wants.push(['rcs', 'RCS ' + (sim.input.rcs ? 'on' : 'off'), () => cmd('rcs')]);
+  const sig = wants.map((w) => w[0] + w[1]).join('|') + (state.recover ? 'R' : '');
+  if (extra && (force || extra.dataset.sig !== sig)) {
+    extra.dataset.sig = sig;
+    extra.innerHTML = '';
+    for (const [id, label, fn] of wants) extra.append(btn(label, id, () => { fn(); updateHud(true); }, 'pill' + (id === 'land' && state.recover ? ' on' : '')));
+  }
+  // Notes and hints.
+  const n = sim.notes[sim.notes.length - 1];
+  if (n && n.t !== state.lastNote) { state.lastNote = n.t; toast(n.text); }
+  const hint = document.getElementById('hint');
+  if (hint) hint.classList.toggle('gone', r.alt > 300 || (sim.input.throttle || 0) > 0.05 || state.auto);
+  if (v?.exploded && !document.querySelector('.ended')) {
+    ui.append(el('div', { class: 'ended pause' }, [el('div', { class: 'pause-card' }, [
+      el('h2', { text: 'Vehicle lost' }), el('p', { text: sim.ended || '' }),
+      btn('Restart flight', 'restart', () => startFlight(), 'primary wide'),
+      btn('Switch craft', 'switch-after', () => { document.querySelector('.ended')?.remove(); switchVessel(sim, 1); }, 'wide'),
+      btn('Back to builder', 'to-builder', () => openBuilder(state.sandbox), 'wide'),
+    ])]));
+  }
+}
+
+// ——————————————————— Input: keyboard, wheel, pinch, pan ———————————————————
+const KEYMAP = { ShiftLeft: 'up', ShiftRight: 'up', KeyW: 'up', ControlLeft: 'down', ControlRight: 'down', KeyS: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement) return;
+  if (state.screen !== 'flight' && state.screen !== 'map') return;
+  const k = e.code;
+  if (KEYMAP[k]) { state.keys.add(KEYMAP[k]); if (KEYMAP[k] === 'left' || KEYMAP[k] === 'right') { if (state.auto) setAuto(false); } e.preventDefault(); return; }
+  if (e.repeat) return;
+  switch (k) {
+    case 'Space': e.preventDefault(); cmd('stage'); break;
+    case 'KeyZ': setThrottle(1); break;
+    case 'KeyX': setThrottle(0); break;
+    case 'KeyM': toggleMap(); break;
+    case 'KeyT': cmd('sas'); break;
+    case 'KeyF': setAuto(!state.auto); break;
+    case 'KeyG': cmd('gear'); break;
+    case 'KeyR': cmd('rcs'); break;
+    case 'KeyV': document.querySelector('[data-action="switch"]')?.click(); break;
+    case 'KeyL': document.querySelector('[data-action="land"]')?.click(); break;
+    case 'Period': cmd('warp+'); break;
+    case 'Comma': cmd('warp-'); break;
+    case 'Equal': case 'NumpadAdd': zoomBy(1 / 1.35); break;
+    case 'Minus': case 'NumpadSubtract': zoomBy(1.35); break;
+    case 'KeyC': state.pan = { x: 0, y: 0 }; state.zoom = 1; break;
+    case 'KeyP': case 'Escape': if (state.paused) { document.querySelector('[data-overlay="pause"]')?.remove(); state.paused = false; } else showPause(); break;
+    default: break;
+  }
+});
+window.addEventListener('keyup', (e) => { if (KEYMAP[e.code]) state.keys.delete(KEYMAP[e.code]); });
+window.addEventListener('blur', () => state.keys.clear());
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoomBy(e.deltaY > 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+
+const canvasGesture = { pts: new Map(), moved: false, lastTap: 0, startDist: 0, startZoom: 1 };
+canvas.addEventListener('pointerdown', (e) => {
+  canvasGesture.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  canvasGesture.moved = false;
+  if (canvasGesture.pts.size === 2) {
+    const [a, b] = [...canvasGesture.pts.values()];
+    canvasGesture.startDist = Math.hypot(a.x - b.x, a.y - b.y);
+    canvasGesture.startZoom = state.screen === 'map' ? state.mapZoom : state.screen === 'builder' ? (state.buildZoom || 1) : state.zoom;
+  }
+  const now = performance.now();
+  if (now - canvasGesture.lastTap < 300 && (state.screen === 'flight' || state.screen === 'map')) { state.pan = { x: 0, y: 0 }; state.mapPan = { x: 0, y: 0 }; state.zoom = 1; state.mapZoom = 1; }
+  canvasGesture.lastTap = now;
+});
+canvas.addEventListener('pointermove', (e) => {
+  const prev = canvasGesture.pts.get(e.pointerId);
+  if (!prev) return;
+  const cur = { x: e.clientX, y: e.clientY };
+  canvasGesture.pts.set(e.pointerId, cur);
+  if (Math.hypot(cur.x - prev.x, cur.y - prev.y) > 0.5) canvasGesture.moved = true;
+  if (canvasGesture.pts.size === 2) {
+    const [a, b] = [...canvasGesture.pts.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    const k = canvasGesture.startDist / Math.max(1, d);
+    if (state.screen === 'map') state.mapZoom = Math.max(0.05, Math.min(400, canvasGesture.startZoom / k));
+    else if (state.screen === 'builder') state.buildZoom = Math.max(0.3, Math.min(6, canvasGesture.startZoom / k));
+    else state.zoom = Math.max(0.12, Math.min(30000, canvasGesture.startZoom * k));
+  } else if (canvasGesture.pts.size === 1 && (state.screen === 'flight' || state.screen === 'map')) {
+    const s = renderer.view.s;
+    if (state.screen === 'map') {
+      state.mapPan = state.mapPan || { x: 0, y: 0 };
+      state.mapPan.x -= (cur.x - prev.x) / s; state.mapPan.y += (cur.y - prev.y) / s;
+    } else {
+      state.pan.x -= (cur.x - prev.x) / s; state.pan.y += (cur.y - prev.y) / s;
+    }
+  }
+});
+const endPtr = (e) => { canvasGesture.pts.delete(e.pointerId); };
+canvas.addEventListener('pointerup', endPtr);
+canvas.addEventListener('pointercancel', endPtr);
+
+function applyKeys(dt) {
+  const sim = state.sim;
+  if (!sim) return;
+  const k = state.keys;
+  if (k.has('up')) setThrottle((sim.input.throttle || 0) + dt * 0.9);
+  if (k.has('down')) setThrottle((sim.input.throttle || 0) - dt * 0.9);
+  const keySteer = (k.has('left') ? 1 : 0) - (k.has('right') ? 1 : 0);
+  const steer = keySteer || state.steerTouch || 0;
+  if (!state.auto && !state.recover) sim.input.stickX = steer;
+  if (steer) {
+    sim.input.point = null;
+    if (state.recover) { state.recover = false; const v = sim.vessels[sim.active]; if (v) v.autoInput = null; }
+  }
+}
+
+// ——————————————————— Progress ———————————————————
 function reviewProgress() {
   if (!state.sim) return;
   const { done } = evaluateFlight(state.sim, state.save);
@@ -332,139 +752,79 @@ function reviewProgress() {
       state.save.completed[m.id] = true;
       state.save.budget = (state.save.budget || 0) + 40000;
       changed = true;
+      toast('Mission complete: ' + m.name);
     }
   }
   for (const land of state.sim.log.landings) {
-    if (land.kind === 'barge' && land.fuelFrac < 0.02 && !state.save.secrets.nova) {
-      state.save.secrets.nova = 'unlocked';
-      changed = true;
-    }
+    if (land.kind === 'barge' && land.fuelFrac < 0.02 && !secretOpen(state.save, 'nova')) { state.save.secrets.nova = 'unlocked'; changed = true; }
   }
   if (state.sim.log.catches.length && !state.sim.log.catchCounted) {
     state.sim.log.catchCounted = true;
     state.save.catchStreak = (state.save.catchStreak || 0) + 1;
-    if (state.save.catchStreak >= 3 && !state.save.secrets.leviathan) state.save.secrets.leviathan = 'unlocked';
+    if (state.save.catchStreak >= 3 && !secretOpen(state.save, 'leviathan')) state.save.secrets.leviathan = 'unlocked';
     changed = true;
   }
   for (const id of state.sim.log.visited) {
-    if (!state.save.visited.includes(id)) {
-      state.save.visited.push(id);
-      changed = true;
-    }
+    if (!state.save.visited.includes(id)) { state.save.visited.push(id); changed = true; }
   }
-  if (PLANETS.every((id) => state.save.visited.includes(id)) && !state.save.secrets.helios) {
-    state.save.secrets.helios = 'unlocked';
-    changed = true;
-  }
-  if (MISSIONS.every((m) => state.save.completed[m.id]) && !state.save.secrets.phantom) {
-    state.save.secrets.phantom = 'unlocked';
-    changed = true;
-  }
+  if (PLANETS.every((id) => state.save.visited.includes(id)) && !secretOpen(state.save, 'helios')) { state.save.secrets.helios = 'unlocked'; changed = true; }
+  if (MISSIONS.every((m) => state.save.completed[m.id]) && !secretOpen(state.save, 'phantom')) { state.save.secrets.phantom = 'unlocked'; changed = true; }
   if (changed) writeSave(state.save);
 }
 
-function dragControl(e, node, move, end) {
-  const rect = node.getBoundingClientRect();
-  const id = e.pointerId;
-  node.setPointerCapture?.(id);
-  const apply = (ev) => {
-    const x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-    const y = ((ev.clientY - rect.top) / rect.height) * 2 - 1;
-    move(Math.max(-1, Math.min(1, x)), Math.max(-1, Math.min(1, y)));
-  };
-  apply(e);
-  const mm = (ev) => { if (ev.pointerId === id) apply(ev); };
-  node.addEventListener('pointermove', mm);
-  node.addEventListener('pointerup', () => {
-    node.removeEventListener('pointermove', mm);
-    end?.();
-  }, { once: true });
-}
-
+// ——————————————————— Loop ———————————————————
+let hudTick = 0;
 function frame(now) {
-  const dt = Math.min(0.05, (now - (frame.last || now)) / 1000);
+  const dt = Math.min(0.1, (now - (frame.last || now)) / 1000);
   frame.last = now;
   state.t += dt;
-  if (state.screen === 'flight' && state.sim) {
-    if (state.auto) guideAscent(state.sim);
-    step(state.sim, dt);
-    updateReadout();
+  const sim = state.sim;
+  if ((state.screen === 'flight' || state.screen === 'map') && sim) {
+    if (!state.paused) {
+      applyKeys(dt);
+      const v = sim.vessels[sim.active];
+      const n0 = sim.vessels.length;
+      if (state.auto) {
+        const res = guideAuto(sim);
+        if (res.done) { setAuto(false); sim.input.sas = 'prograde'; toast('Orbit reached. Autopilot off.'); }
+      } else if (state.recover && v) {
+        const tgt = v.recTgt || recoveryTarget(sim, v);
+        if (tgt) guideRecovery(sim, tgt); else state.recover = false;
+        if (v.landed || v.caught || v.exploded) { state.recover = false; sim.input.throttle = 0; }
+      }
+      updateRecoveries(sim);
+      sim.holdRails = !!(state.auto || state.recover);
+      step(sim, dt);
+      if (sim.vessels.length > n0) {
+        const back = armRecovery(sim, sim.vessels.slice(n0));
+        if (back.length) {
+          const k = back[0].recTgt.kind;
+          toast(back.length > 1 ? 'Side boosters flying home to the landing zone' : k === 'tower' ? 'Booster flying back to Talon Tower' : k === 'barge' ? 'Booster heading for the Iron Deck' : 'Booster flying home');
+        }
+      }
+      if (state.screen === 'map') {
+        const pv = sim.vessels[sim.active];
+        if (pv) state._orbitPts = predictPath(sim, pv, 9000, 200).pts;
+      }
+    }
+    hudTick += dt;
+    if (hudTick > 0.08) { hudTick = 0; updateHud(); reviewProgress(); }
   }
-  render(dt);
-  if (state.screen === 'flight') reviewProgress();
+  renderer.render(state, state.paused ? 0 : dt);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-function placeOrbit(alt) {
-  const sim = state.sim;
-  const v = sim.vessels[0];
-  const body = sim.system.earth;
-  const ang = sim.launchAngle || 0.4;
-  const r = body.radius + alt;
-  const speed = Math.sqrt(body.mu / r);
-  v.x = Math.cos(ang) * r;
-  v.y = Math.sin(ang) * r;
-  v.vx = -Math.sin(ang) * speed;
-  v.vy = Math.cos(ang) * speed;
-  v.angle = ang + Math.PI / 2;
-  sim.input.throttle = 0;
-  return v;
-}
+window.addEventListener('resize', () => { if (state.screen === 'builder') renderBuilderUI(); });
 
 const params = new URLSearchParams(location.search);
-const shot = params.get('shot');
-if (shot === 'builder') openBuilder(true);
-else if (shot === 'launch' || shot === 'ascent' || shot === 'liftoff') {
-  openBuilder(true);
-  startFlight();
-  const target = shot === 'ascent' ? 8 : shot === 'liftoff' ? 1.6 : 5;
-  const sim = state.sim;
-  for (let i = 0; i < target * 60; i++) {
-    guideAscent(sim);
-    step(sim, 1 / 60);
-  }
-  state.auto = false;
-  state.tight = shot === 'ascent';
-  sim.input.throttle = 1;
-  updateReadout();
-} else if (shot === 'map' || shot === 'orbit') {
-  openBuilder(true);
-  startFlight();
-  placeOrbit(160000);
-  state.screen = 'map';
-  state.auto = false;
-  updateReadout();
-} else if (shot === 'planet') {
-  openBuilder(true);
-  startFlight();
-  const ship = placeOrbit(220000);
-  ship.angle += 0.7;
-  state.auto = false;
-  state.sim.input.throttle = 0;
-  updateReadout();
-} else if (shot === 'landing') {
-  openBuilder(true);
-  startFlight();
-  const sim = state.sim;
-  const v = sim.vessels[0];
-  const body = sim.system.earth;
-  const ang = sim.launchAngle || 0.4;
-  const r = body.radius + 22;
-  v.x = Math.cos(ang) * r;
-  v.y = Math.sin(ang) * r;
-  v.vx = -Math.cos(ang) * 3;
-  v.vy = -Math.sin(ang) * 3;
-  v.angle = ang;
-  sim.input.throttle = 0.62;
-  sim.commands.push('gear');
-  for (let i = 0; i < 50; i++) step(sim, 1 / 60);
-  state.auto = false;
-  updateReadout();
-} else showTitle();
+const rocket = params.get('rocket');
+if (rocket && BLUEPRINTS.some((b) => b.id === rocket)) { openBuilder(true, rocket); }
+else showTitle();
 
-window.__OF = { state, showTitle, openBuilder, startFlight };
+window.__OF = { state, showTitle, openBuilder, startFlight, renderer, switchCraft };
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
+  // Network-first worker; a new build replaces the old cache on activate.
+  navigator.serviceWorker.register(import.meta.env.BASE_URL + 'sw.js').catch(() => {});
 }
