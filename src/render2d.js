@@ -613,7 +613,7 @@ export function createRenderer(canvas) {
         // under the rim, nozzles down, instead of drawing them sideways.
         const par = byUid.get(p.parent);
         const pd = par && getPart(par.defId);
-        if (pd && (pd.shape === 'leviring' || /ring/.test(par.defId))) { rot = 0; flip = 1; hang = -(pd.h / 2 + d.h / 2) + 0.2; hangX = -Math.sign(p.ox - par.ox) * (d.w * 0.5 + 0.8); }
+        if (pd && (pd.shape === 'leviring' || /ring/.test(par.defId))) { rot = 0; flip = 1; hang = -d.h * 0.3; hangX = -Math.sign(p.ox - par.ox) * (d.w * 0.5 + 0.8); }
       }
       ctx.setTransform(base);
       ctx.translate(p.ox - geo.cx + hangX, p.oy - geo.cy + hang);
