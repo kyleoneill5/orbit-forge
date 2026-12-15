@@ -247,13 +247,13 @@ function platforms(sim) {
     const h = sampleHeight(body.terrain, angle);
     list.push({
       kind: 'barge', body: site.body, angle,
-      half: 32, deck: h < 0 ? 8 : Math.max(8, h + 14), name: 'Iron Deck',
+      half: 32, deck: h < 0 ? 8 : Math.max(8, h + 14), name: 'Of Course I Still Love You',
     });
   }
   if (site.tower) {
     list.push({
       kind: 'tower', body: site.body, angle: site.angle, half: 18,
-      deck: 0, catch: true, catchAlt: 72, name: 'Talon Tower',
+      deck: 0, catch: true, catchAlt: 72, name: 'Mechazilla',
     });
   }
   return list;
@@ -1064,7 +1064,7 @@ function collide(sim, v, body, props) {
         v.landLogged = true;
         v.landAlt = Math.hypot(v.x, v.y) - body.radius;
         sim.fx.push({ type: 'land', x: v.x, y: v.y, soi: v.soi, kind, r: groundR });
-        note(sim, kind === 'barge' ? 'Landed on the Iron Deck' : kind === 'pad' ? 'Landed at the zone' : `Landed on ${body.name}`);
+        note(sim, kind === 'barge' ? 'Landed on drone ship Of Course I Still Love You' : kind === 'pad' ? 'Landed at the zone' : `Landed on ${body.name}`);
       }
     }
   }

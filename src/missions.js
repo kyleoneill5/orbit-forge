@@ -30,7 +30,7 @@ export const MISSIONS = [
   },
   {
     id: 'm-barge',
-    name: 'Iron Deck',
+    name: 'Of Course I Still Love You',
     detail: 'Land the booster on the downrange barge, within 15 m of the center.',
     requires: 'm-pad',
     check: (sim) => sim.log.landings.some((l) => l.kind === 'barge' && l.dist < 15),

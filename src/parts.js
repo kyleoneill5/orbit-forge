@@ -176,12 +176,12 @@ tank({ id: 'tank-jumbo', name: 'Jumbo Barrel', blurb: 'For when the mission is m
 tank({ id: 'tank-side', name: 'Side Pod Tank', blurb: 'Straps to a radial decoupler.', w: 1.5, h: 6, dry: 260, fuel: 1600, fuelType: 'kerolox', unlock: 'm-heavy' });
 tank({ id: 'tank-pancake', name: 'Pancake Tank', blurb: 'A short ring of fuel for landers.', w: 2.4, h: 1.2, dry: 140, fuel: 700, fuelType: 'kerolox', unlock: 'm-moon' });
 tank({
-  id: 'tank-booster', name: 'Aether Booster Tank', shape: 'tank-aether',
+  id: 'tank-booster', name: 'Falcon 9 First Stage Tank', shape: 'tank-aether',
   blurb: 'The long white body of the nine-engine booster. 395.7 t of kerolox.',
   w: 3.7, h: 36, dry: 19000, fuel: 395700, fuelType: 'kerolox', unlock: 'm-hop',
 });
 tank({
-  id: 'tank-upper', name: 'Aether Upper Tank', shape: 'tank-aether',
+  id: 'tank-upper', name: 'Falcon 9 Second Stage Tank', shape: 'tank-aether',
   blurb: 'The slim second stage. 92.7 t of kerolox.',
   w: 3.7, h: 10, dry: 3400, fuel: 92700, fuelType: 'kerolox', unlock: 'm-hop',
 });
@@ -189,12 +189,12 @@ tank({ id: 'tank-silver-s', name: 'Silver Cask', blurb: 'A short methalox tank.'
 tank({ id: 'tank-silver', name: 'Silver Column', blurb: 'Methalox for the big ships.', w: 9, h: 14, dry: 18000, fuel: 360000, fuelType: 'methalox', unlock: 'm-high', shape: 'tank-silver' });
 tank({ id: 'tank-silver-l', name: 'Silver Long', blurb: 'A long methalox section.', w: 9, h: 22, dry: 28000, fuel: 640000, fuelType: 'methalox', unlock: 'm-high', shape: 'tank-silver' });
 tank({
-  id: 'tank-colossus', name: 'Colossus Section', shape: 'tank-silver',
+  id: 'tank-colossus', name: 'Super Heavy Section', shape: 'tank-silver',
   blurb: 'One slice of the heavy booster. Four of these make the full load.',
   w: 9, h: 16, dry: 54000, fuel: 912500, fuelType: 'methalox', unlock: 'm-heavy',
 });
 tank({
-  id: 'tank-ship', name: 'Vanguard Hull', shape: 'tank-ship',
+  id: 'tank-ship', name: 'Starship Hull', shape: 'tank-ship',
   blurb: 'The steel upper ship. Header volume included. 1,600 t methalox.',
   w: 9, h: 38, dry: 76000, fuel: 1600000, fuelType: 'methalox', unlock: 'm-heavy', belly: 1,
 });
@@ -253,7 +253,7 @@ eng({
   plume: 'methalox', shape: 'triad', unlock: 'm-high',
 });
 eng({
-  id: 'engine-ship', name: 'Vanguard Six',
+  id: 'engine-ship', name: 'Starship Raptor Six',
   blurb: 'Three sea-level Wyverns and three vacuum bells under the upper ship.',
   w: 9, h: 4.6, dry: 9600,
   thrustSL: 3 * 2452000 + 3 * 1200000,
@@ -414,7 +414,7 @@ add({
   unlock: 'm-hop', cdAxial: 0.06,
 });
 add({
-  id: 'nose-ship', name: 'Vanguard Nose', category: 'Aero', shape: 'shipnose',
+  id: 'nose-ship', name: 'Starship Nose', category: 'Aero', shape: 'shipnose',
   blurb: 'The steel nose of the upper ship, with a header inside.',
   w: 9, h: 10, dry: 8000, fuel: 0, fuelType: null, belly: 0.2,
   nodes: [node('bottom', 0, -5, 'down', 'stack')],

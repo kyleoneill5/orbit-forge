@@ -21,9 +21,9 @@ A program code in Settings, or the query `?owner=NEILL5`, unlocks the five secre
 
 Visible names are original.
 
-- **Aether 9** is a nine-engine reusable booster with grid fins, landing legs, an upper stage, a fairing, and a crew capsule option. It can fly back to a pad or the Iron Deck barge.
-- **Aether Heavy** is the triple-core version.
-- **Colossus** and **Vanguard** are the heavy booster and the steel ship: hot staging, a tower with catch arms, and propellant transfer.
+- **Falcon 9** is a nine-engine reusable booster with grid fins, landing legs, an upper stage, a fairing, and a crew capsule option. It can fly back to a pad or the Of Course I Still Love You barge.
+- **Falcon Heavy** is the triple-core version.
+- **Super Heavy** and **Starship** are the heavy booster and the steel ship: hot staging, a tower with catch arms, and propellant transfer.
 
 ## Scripts
 

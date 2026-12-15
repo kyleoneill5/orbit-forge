@@ -547,7 +547,7 @@ export function drawPart(ctx, p, d, info) {
         ctx.font = '600 ' + (w * 0.42).toFixed(2) + 'px "Helvetica Neue", Arial, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('A E T H E R', 0, 0);
+        ctx.fillText('F A L C O N  9', 0, 0);
         ctx.restore();
       } else {
         rect(ctx, -w / 2, h / 2 - 0.25, w, 0.25, 'rgba(0,0,0,0.25)');

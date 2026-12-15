@@ -24,7 +24,7 @@ test('solar system has the major worlds', () => {
   assert.ok(sys.earth.soi > moon.sma);
 });
 
-test('Aether 9 matches the reference masses and a real delta-v', () => {
+test('Falcon 9 matches the reference masses and a real delta-v', () => {
   const build = makeBlueprint('aether');
   const fuel = {};
   let dry = 0;
@@ -47,7 +47,7 @@ test('Aether 9 matches the reference masses and a real delta-v', () => {
   void dry;
 });
 
-test('Colossus propellant and thrust sit on the reference sheet', () => {
+test('Starship propellant and thrust sit on the reference sheet', () => {
   const build = makeBlueprint('colossus');
   const boosterFuel = build.parts.filter((p) => p.defId === 'tank-colossus').reduce((a, p) => a + p.fuel, 0);
   const shipFuel = build.parts.filter((p) => p.defId === 'tank-ship').reduce((a, p) => a + p.fuel, 0);

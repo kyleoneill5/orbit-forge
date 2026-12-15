@@ -354,7 +354,7 @@ async function sectionControls(browser, device) {
     const h = Math.max(...ys) - Math.min(...ys);
     st.zoom = z; st.pan = { x: 0, y: -(h * 0.5) - b };
   }, [zoom, below]);
-  await p.page.evaluate(() => { const st = window.__OF.state; const v = st.sim.vessels[st.sim.active]; const ys = v.parts.filter((q) => !q.gone).map((q) => q.oy); const h = Math.max(...ys) - Math.min(...ys); st.zoom = 1.3; st.pan = { x: 0, y: -h * 0.6 }; });
+  await p.page.evaluate(() => { const st = window.__OF.state; const v = st.sim.vessels[st.sim.active]; const ys = v.parts.filter((q) => !q.gone).map((q) => q.oy); const h = Math.max(...ys) - Math.min(...ys); st.zoom = 1.6; st.pan = { x: 0, y: -h * 0.3 }; });
   await p.frames(4); await sleep(400);
   await p.shot('liftoff-plume');
   await frameEngines(0.32, 3);
@@ -540,7 +540,7 @@ async function sectionStaging(browser, device) {
   const home = await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return v.landed || v.exploded || v.caught; }, null, 420000);
   const fl = await p.fs();
   const bl = await p.page.evaluate(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; const l = s.log.landings.filter((x) => x.name === v.name).pop(); return l ? { kind: l.kind, speed: l.speed } : null; });
-  check(device, 'staging', 'booster flies back and lands softly on the pad or Iron Deck', home && fl.landed && !fl.exploded && bl && /pad|barge/.test(bl.kind) && bl.speed < 3,
+  check(device, 'staging', 'booster flies back and lands softly on the pad or Of Course I Still Love You', home && fl.landed && !fl.exploded && bl && /pad|barge/.test(bl.kind) && bl.speed < 3,
     JSON.stringify(bl) + ' / ' + fl.notes.slice(-3).join(' / '));
   const lost = await p.page.evaluate(() => window.__OF.state.sim.vessels.filter((x) => x.exploded).map((x) => x.name + ' @' + (x.maxAlt | 0) + 'm max, t' + (window.__OF.state.sim.t | 0)));
   check(device, 'staging', 'no hard landings or crashes', !lost.length && !fl.notes.some((n) => /hard landing|lost at sea|destroyed|crash/i.test(n)), fl.notes.filter((n) => /hard|lost|destroy|crash/i.test(n)).join(' / ') + ' ' + lost.join('; '));
@@ -672,10 +672,10 @@ async function sectionFleet(browser, device) {
     const { ctx, p } = await openSession(browser, device);
     await p.press('sandbox');
     const { f } = await flyToOrbit(p, device, id, 'fleet', { follow: true });
-    if (id === 'colossus') check(device, 'fleet', 'Colossus hot-stages', f.notes.includes('Hot staging'));
+    if (id === 'colossus') check(device, 'fleet', 'Starship hot-stages', f.notes.includes('Hot staging'));
     if (id === 'heavy') {
       const st = await p.page.evaluate(() => window.__OF.state.sim.vessels.filter((v) => v.recTgt).map((v) => ({ k: v.recTgt.kind, landed: !!v.landed, x: !!v.exploded })));
-      check(device, 'fleet', 'Aether Heavy: both side boosters and the core land', st.length === 3 && st.every((s) => s.landed && !s.x), JSON.stringify(st));
+      check(device, 'fleet', 'Falcon Heavy: both side boosters and the core land', st.length === 3 && st.every((s) => s.landed && !s.x), JSON.stringify(st));
     }
     check(device, 'fleet', id + ': no console errors', p.errors.length === 0, p.errors.join(' | '));
     await ctx.close();
@@ -714,9 +714,10 @@ async function sectionSecrets(browser, device) {
       f = await p.fs();
       await p.shot('secret-leviathan');
       // Measure over 8 s of game time (wall time varies with load).
-      const a0 = f.alt; await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 8, f.t, 90000); f = await p.fs();
-      ok = f.lit.filter((x) => x === 'engine-ring').length === 6 && f.alt > a0 + 50 && !f.exploded;
-      detail = f.lit.length + ' ring clusters lit, alt ' + a0.toFixed(0) + ' -> ' + f.alt.toFixed(0);
+      // Software-GL mobile runs can be slower than 0.1 s of game time per real second, so allow plenty of wall time.
+      const a0 = f.alt; const t0 = f.t; await p.waitFor((t) => window.__OF.state.sim.t > t + 8, t0, 300000); f = await p.fs();
+      ok = f.lit.filter((x) => x === 'engine-ring').length === 6 && f.t - t0 >= 8 && f.alt > a0 + 50 && !f.exploded;
+      detail = f.lit.length + ' ring clusters lit, alt ' + a0.toFixed(0) + ' -> ' + f.alt.toFixed(0) + ' m over ' + (f.t - t0).toFixed(1) + ' s game time';
     } else if (id === 'helios') {
       const apo0 = f.apo;
       await p.press('sail');

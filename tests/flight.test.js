@@ -68,7 +68,7 @@ test('hopper lifts off and lands upright', () => {
   assert.ok(v.landed, `alt ${orbitInfo(sim)?.alt}`);
 });
 
-test('Aether 9 reaches a stable orbit', () => {
+test('Falcon 9 reaches a stable orbit', () => {
   const sim = createSim();
   launch(sim, makeBlueprint('aether'), 'meridian');
   let coasted = false;
