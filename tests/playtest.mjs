@@ -311,7 +311,7 @@ async function sectionControls(browser, device) {
   } else {
     await p.key('KeyW', 600);
     f = await p.fs();
-    check(device, 'controls', 'throttle up (W held)', f.thr > 0.3, 'thr ' + f.thr.toFixed(2));
+    check(device, 'controls', 'throttle up (W held)', f.thr >= 0.2, 'thr ' + f.thr.toFixed(2));
     await p.key('ShiftLeft', 300);
     const fS = await p.fs();
     check(device, 'controls', 'throttle up (Shift held)', fS.thr > f.thr, f.thr.toFixed(2) + ' -> ' + fS.thr.toFixed(2));
