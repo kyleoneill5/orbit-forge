@@ -85,6 +85,7 @@ class Player {
   async hold(action, ms, during) {
     const c = await this.center(this.sel(action));
     await this.down(c.x, c.y);
+    await this.frames(4); // the game has seen the press, however slow the frames are
     await sleep(ms * 0.6);
     const mid = during ? await during() : null;
     await sleep(ms * 0.4);
@@ -346,27 +347,51 @@ async function sectionControls(browser, device) {
   const lift1 = await p.fs();
   check(device, 'controls', 'liftoff: altitude and speed rise', lift1.alt > lift0.alt + 10 && lift1.spd > 5, 'alt ' + lift0.alt.toFixed(0) + ' -> ' + lift1.alt.toFixed(0) + ', spd ' + lift1.spd.toFixed(0));
   await p.shot('liftoff');
-  await p.page.evaluate(() => { window.__OF.state.zoom = 0.45; });
-  await sleep(500);
+  // Plume shot: engines in the upper third of the frame so the whole exhaust column, steam and dust show.
+  const frameEngines = (zoom, below) => p.page.evaluate(([z, b]) => {
+    const st = window.__OF.state; const v = st.sim.vessels[st.sim.active];
+    const ys = v.parts.filter((q) => !q.gone).map((q) => q.oy);
+    const h = Math.max(...ys) - Math.min(...ys);
+    st.zoom = z; st.pan = { x: 0, y: -(h * 0.5) - b };
+  }, [zoom, below]);
+  await frameEngines(0.75, 14);
+  await p.frames(4); await sleep(400);
+  await p.shot('liftoff-plume');
+  await frameEngines(0.32, 3);
+  await p.frames(4); await sleep(400);
   await p.shot('liftoff-closeup-engines');
-  await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1; window.__OF.state.pan = { x: 0, y: 0 }; });
   // Steering both ways, with gimbal.
+  const settle = () => p.waitFor(() => { const s = window.__OF.state.sim; return Math.abs(s.vessels[s.active].angVel || 0) < 0.003; }, null, 30000);
   for (const [dir, sign] of [['left', 1], ['right', -1]]) {
-    await sleep(1500); // let SAS settle the previous input
+    await settle(); // let SAS stop the previous rotation first
     const a0 = (await p.fs()).ang;
     let mid;
     if (p.touch) mid = await p.hold('steer-' + dir, 900, () => p.fs());
-    else { await p.page.keyboard.down(dir === 'left' ? 'KeyA' : 'KeyD'); await sleep(550); mid = await p.fs(); await sleep(350); await p.page.keyboard.up(dir === 'left' ? 'KeyA' : 'KeyD'); }
+    else { await p.page.keyboard.down(dir === 'left' ? 'KeyA' : 'KeyD'); await p.frames(4); await sleep(550); mid = await p.fs(); await sleep(350); await p.page.keyboard.up(dir === 'left' ? 'KeyA' : 'KeyD'); }
     const a1 = (await p.fs()).ang;
     check(device, 'controls', 'steer ' + dir + (p.touch ? ' (hold button)' : ' (' + (dir === 'left' ? 'A' : 'D') + ' held)'), Math.sign(mid.stick) === sign && (mid.angVel * sign > 0.005 || (a1 - a0) * sign > 0.002) && mid.gim > 0.001, 'stick ' + mid.stick.toFixed(2) + ' angVel ' + mid.angVel.toFixed(3) + ' dAng ' + (a1 - a0).toFixed(3) + ' gimbal ' + (mid.gim * 57.3).toFixed(1) + 'deg');
   }
   if (!p.touch) {
     // Arrow keys and the on-screen steer buttons with the mouse.
-    await sleep(1500);
+    await settle();
     const mid = await p.hold('steer-left', 900, () => p.fs());
-    check(device, 'controls', 'steer left (mouse on button)', mid.stick > 0 && mid.angVel > 0.005, 'angVel ' + mid.angVel.toFixed(3));
-    await p.page.keyboard.down('ArrowRight'); await sleep(400); const mr = await p.fs(); await p.page.keyboard.up('ArrowRight');
-    check(device, 'controls', 'steer right (arrow key)', mr.stick < 0, 'stick ' + mr.stick.toFixed(2));
+    check(device, 'controls', 'steer left (mouse on button)', mid.stick > 0 && mid.angVel > 0.005, 'stick ' + mid.stick.toFixed(2) + ' angVel ' + mid.angVel.toFixed(3));
+    await settle();
+    await p.page.keyboard.down('ArrowRight'); await p.frames(4); await sleep(400); const mr = await p.fs(); await p.page.keyboard.up('ArrowRight');
+    check(device, 'controls', 'steer right (arrow key)', mr.stick < 0 && mr.angVel < -0.005, 'stick ' + mr.stick.toFixed(2) + ' angVel ' + mr.angVel.toFixed(3));
+    // A quick tap between two frames must still register.
+    await settle();
+    const tap0 = (await p.fs()).ang;
+    const tapMax = await p.page.evaluate(() => new Promise((res) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA' }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA' }));
+      let n = 0; let best = 0; let stick = 0;
+      const f = () => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; best = Math.max(best, v.angVel || 0); stick = Math.max(stick, s.input.stickX || 0); if (++n >= 8) res({ best, stick }); else requestAnimationFrame(f); };
+      requestAnimationFrame(f);
+    }));
+    void tap0;
+    check(device, 'controls', 'one-frame key tap is not lost', tapMax.stick > 0 && tapMax.best > 0.0002, 'stick ' + tapMax.stick + ' peak angVel ' + tapMax.best.toFixed(4));
   }
   // SAS cycles, RCS toggles.
   const s0 = (await p.fs()).sas;
