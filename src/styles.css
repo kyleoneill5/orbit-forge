@@ -1,0 +1,98 @@
+:root {
+  color-scheme: dark;
+  --bg: #070910;
+  --ink: #e8eef8;
+  --muted: #93a0b8;
+  --line: rgba(232, 238, 248, 0.14);
+  --amber: #ff9a3c;
+  --cyan: #7ee7ff;
+  --glass: rgba(8, 12, 20, 0.72);
+  --safe-t: max(14px, env(safe-area-inset-top));
+  --safe-b: max(14px, env(safe-area-inset-bottom));
+  --safe-l: max(12px, env(safe-area-inset-left));
+  --safe-r: max(12px, env(safe-area-inset-right));
+  font-family: "Segoe UI", "Avenir Next", "Helvetica Neue", sans-serif;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+  overflow: hidden; touch-action: none; user-select: none;
+}
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#ui { position: fixed; inset: 0; pointer-events: none; }
+#ui button, #ui .panel, #ui .scroll { pointer-events: auto; }
+button {
+  font: inherit; color: inherit; background: var(--glass);
+  border: 1px solid var(--line); border-radius: 16px;
+  padding: 14px 16px; min-height: 52px;
+  backdrop-filter: blur(10px);
+}
+button.primary { background: linear-gradient(180deg, #ffb15a, #e36a22); color: #1a0d05; border: 0; font-weight: 700; }
+button.ghost { background: transparent; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.logo {
+  font-weight: 800; letter-spacing: 0.28em; font-size: 34px; margin: 0;
+  text-shadow: 0 10px 40px rgba(0,0,0,0.6);
+}
+.sub { color: var(--muted); letter-spacing: 0.18em; font-size: 12px; text-transform: uppercase; margin: 6px 0 0; }
+.title-wrap {
+  position: absolute; left: var(--safe-l); right: var(--safe-r); top: calc(var(--safe-t) + 8vh);
+  text-align: center;
+}
+.title-actions {
+  position: absolute; left: var(--safe-l); right: var(--safe-r); bottom: calc(var(--safe-b) + 18px);
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+}
+.title-actions button:first-child { grid-column: 1 / -1; }
+.sky-moon {
+  position: absolute; right: calc(var(--safe-r) + 8%); top: 16%;
+  width: 72px; height: 72px; border-radius: 50%; border: 0; padding: 0;
+  background:
+    radial-gradient(circle at 32% 32%, #f7f4ee, #c5c0b4 42%, #8d887e 70%, #5e5a54);
+  box-shadow: 0 0 30px rgba(255, 244, 220, 0.25), inset -10px -8px 0 rgba(70, 60, 50, 0.25);
+}
+.sky-moon::after {
+  content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%;
+  background: rgba(90, 80, 70, 0.45); left: 18px; top: 26px;
+  box-shadow: 16px 10px 0 -2px rgba(90, 80, 70, 0.35), 8px 22px 0 -4px rgba(90, 80, 70, 0.3);
+}
+.hud-top, .hud-bottom, .builder-top, .builder-bottom {
+  position: absolute; left: var(--safe-l); right: var(--safe-r);
+}
+.hud-top, .builder-top { top: var(--safe-t); }
+.hud-bottom, .builder-bottom { bottom: var(--safe-b); }
+.panel {
+  background: var(--glass); border: 1px solid var(--line); border-radius: 18px;
+  padding: 12px 14px; backdrop-filter: blur(12px);
+}
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; font-variant-numeric: tabular-nums; }
+.stats b { display: block; font-size: 15px; }
+.stats span { color: var(--muted); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
+.row { display: flex; gap: 8px; align-items: center; }
+.scroll { overflow: auto; touch-action: pan-x; display: flex; gap: 8px; padding-bottom: 4px; }
+.part-chip { min-width: 86px; text-align: left; padding: 8px 10px; }
+.part-chip small { display: block; color: var(--muted); font-size: 10px; }
+.flight-readout { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+.flight-readout b { font-size: 18px; }
+.flight-readout span { display: block; color: var(--muted); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
+.stick {
+  width: 118px; height: 118px; border-radius: 50%; position: relative;
+  background: rgba(8,12,20,0.55); border: 1px solid var(--line);
+}
+.knob {
+  width: 54px; height: 54px; border-radius: 50%; background: rgba(255,255,255,0.88);
+  position: absolute; left: 32px; top: 32px;
+}
+.throttle {
+  width: 64px; height: 180px; border-radius: 32px; position: relative; justify-self: end;
+  background: rgba(8,12,20,0.55); border: 1px solid var(--line);
+}
+.throttle i {
+  position: absolute; left: 8px; right: 8px; height: 28px; border-radius: 14px;
+  background: linear-gradient(180deg, #ffe1b0, #ff7a2a); bottom: 10px;
+}
+.controls { display: flex; justify-content: space-between; align-items: end; gap: 12px; }
+.stage {
+  width: 76px; height: 76px; border-radius: 50%; font-weight: 800; letter-spacing: 0.06em;
+}
