@@ -649,7 +649,7 @@ function updateHud(force) {
     ui.append(el('div', { class: 'ended pause' }, [el('div', { class: 'pause-card' }, [
       el('h2', { text: 'Vehicle lost' }), el('p', { text: sim.ended || '' }),
       btn('Restart flight', 'restart', () => startFlight(), 'primary wide'),
-      btn('Switch craft', 'switch-after', () => { document.querySelector('.ended')?.remove(); switchVessel(sim, 1); }, 'wide'),
+      ...(sim.vessels.some((o) => o !== v && !o.exploded) ? [btn('Fly the other craft', 'switch-after', () => { document.querySelector('.ended')?.remove(); switchCraft(sim); updateHud(true); }, 'wide')] : []),
       btn('Back to builder', 'to-builder', () => openBuilder(state.sandbox), 'wide'),
     ])]));
   }

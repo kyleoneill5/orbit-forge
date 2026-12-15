@@ -575,7 +575,9 @@ async function flyToOrbit(p, device, id, area, opts = {}) {
         await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
         check(device, area, id + ' booster recovered (' + (fl.caught ? 'tower catch' : 'landing') + ')', done && (fl.landed || fl.caught) && !fl.exploded && !fl.notes.some((n) => /hard landing|lost at sea/i.test(n)), fl.notes.slice(-4).join(' / '));
         // Back to the upper stage, which kept flying itself.
+        if (await p.page.locator('.ended').count()) await p.press('switch-after');
         for (let k = 0; k < 4; k++) {
+          if (await p.page.locator('.ended').count()) break;
           await p.press('switch');
           const fu = await p.fs();
           if (fu.auto || !/stage/i.test(fu.name)) break;
