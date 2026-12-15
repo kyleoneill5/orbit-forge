@@ -631,7 +631,7 @@ export function createRenderer(canvas) {
       if (opts.boost && atm.frac > 0.08) {
         // Remember where the hot exhaust is on screen for the heat-shimmer pass.
         const L = e.d.w * (10 + 8 * thr);
-        for (const [px, py] of [[-e.d.w, -e.d.h / 2], [e.d.w, -e.d.h / 2], [-e.d.w * 2, -e.d.h / 2 - L], [e.d.w * 2, -e.d.h / 2 - L]]) {
+        for (const [px, py] of [[-e.d.w * 1.3, -e.d.h / 2 - L * 0.4], [e.d.w * 1.3, -e.d.h / 2 - L * 0.4], [-e.d.w * 2, -e.d.h / 2 - L], [e.d.w * 2, -e.d.h / 2 - L]]) {
           const q = e.m.transformPoint(new DOMPoint(px, py));
           const sh = shimmer || (shimmer = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, k: 0 });
           sh.x0 = Math.min(sh.x0, q.x); sh.x1 = Math.max(sh.x1, q.x);
@@ -903,7 +903,7 @@ export function createRenderer(canvas) {
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 0.55 * sh.k;
     for (let y = y0; y < y1; y += strip) {
-      const off = Math.sin(y * 0.09 / dpr + t * 9) * 1.6 * dpr + Math.sin(y * 0.031 / dpr - t * 5.3) * 1.1 * dpr;
+      const off = Math.sin(y * 0.09 / dpr + t * 9) * 1.1 * dpr + Math.sin(y * 0.031 / dpr - t * 5.3) * 0.7 * dpr;
       ctx.drawImage(canvas, x0, y, w, strip, x0 + off, y, w, strip);
     }
     ctx.restore();
@@ -932,6 +932,15 @@ export function createRenderer(canvas) {
     }
     if (!v.exploded) drawVessel(v, body, sim, perfT, { boost: true });
     drawParticles((p) => p.kind !== 'smoke' && p.kind !== 'soot');
+    if (shimmer) {
+      // Never ripple another craft (a just-separated stage sitting in the exhaust would look like it is melting).
+      for (const o of sim.vessels) {
+        if (o === v || o.exploded || o.soi !== v.soi) continue;
+        const [ox, oy] = w2s(o.x, o.y);
+        const rr = 60;
+        if (ox * dpr > shimmer.x0 - rr * dpr && ox * dpr < shimmer.x1 + rr * dpr && oy * dpr > shimmer.y0 - rr * dpr && oy * dpr < shimmer.y1 + rr * dpr) { shimmer = null; break; }
+      }
+    }
     drawShimmer(perfT);
     // Ground lighting from the flame at liftoff.
     const thr = (sim.input.throttle || 0);

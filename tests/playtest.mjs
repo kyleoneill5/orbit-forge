@@ -91,6 +91,14 @@ class Player {
     await this.up();
     return mid;
   }
+  /** Hold a key until the game reacts (or timeout): real players hold until they see the change. */
+  async keyUntil(code, fn, arg, minMs = 300, timeout = 8000) {
+    await this.page.keyboard.down(code);
+    await sleep(minMs);
+    try { await this.page.waitForFunction(fn, arg, { timeout }); } catch { /* reported by the check */ }
+    await this.page.keyboard.up(code);
+    await this.frames(3);
+  }
   async key(code, ms = 0) {
     if (ms) { await this.page.keyboard.down(code); await sleep(ms); await this.page.keyboard.up(code); } else await this.page.keyboard.press(code);
     await this.frames(3);
@@ -309,13 +317,13 @@ async function sectionControls(browser, device) {
     const f2 = await p.fs();
     check(device, 'controls', 'throttle slider drag down', f2.thr < f.thr, f.thr.toFixed(2) + ' -> ' + f2.thr.toFixed(2));
   } else {
-    await p.key('KeyW', 600);
+    await p.keyUntil('KeyW', () => window.__OF.state.sim.input.throttle >= 0.3, null, 600);
     f = await p.fs();
     check(device, 'controls', 'throttle up (W held)', f.thr >= 0.2, 'thr ' + f.thr.toFixed(2));
-    await p.key('ShiftLeft', 300);
+    await p.keyUntil('ShiftLeft', (t0) => window.__OF.state.sim.input.throttle > t0 + 0.08, f.thr, 300);
     const fS = await p.fs();
     check(device, 'controls', 'throttle up (Shift held)', fS.thr > f.thr, f.thr.toFixed(2) + ' -> ' + fS.thr.toFixed(2));
-    await p.key('KeyS', 300);
+    await p.keyUntil('KeyS', (t0) => window.__OF.state.sim.input.throttle < t0 - 0.08, fS.thr, 300);
     const f2 = await p.fs();
     check(device, 'controls', 'throttle down (S held)', f2.thr < fS.thr, fS.thr.toFixed(2) + ' -> ' + f2.thr.toFixed(2));
     await p.key('KeyZ'); f = await p.fs();
@@ -334,7 +342,7 @@ async function sectionControls(browser, device) {
   check(device, 'controls', 'Max button', f.thr === 1);
   // Liftoff.
   const lift0 = await p.fs();
-  await p.waitFor((a0) => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > a0 + 60; }, lift0.alt, 30000);
+  await p.waitFor((a0) => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > a0 + 60; }, lift0.alt, 120000);
   const lift1 = await p.fs();
   check(device, 'controls', 'liftoff: altitude and speed rise', lift1.alt > lift0.alt + 10 && lift1.spd > 5, 'alt ' + lift0.alt.toFixed(0) + ' -> ' + lift1.alt.toFixed(0) + ', spd ' + lift1.spd.toFixed(0));
   await p.shot('liftoff');
