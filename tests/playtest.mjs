@@ -463,7 +463,8 @@ async function sectionStaging(browser, device) {
   await pickRocket(p, 'aether');
   await launchFromBuilder(p);
   await p.press('throttle-max');
-  await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > 2500; }, null, 90000);
+  // Stage 2.5 km above the pad (the site sits on high ground, so measure from where we started).
+  await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return Math.hypot(v.x, v.y) - 400000 > (v.alt0 || 0) + 2500; }, null, 240000);
   const f0 = await p.fs();
   if (p.touch) await p.press('stage'); else await p.key('Space');
   await sleep(300);

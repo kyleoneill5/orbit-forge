@@ -132,7 +132,10 @@ export function guideRecovery(sim, tgt, v = sim.vessels[sim.active], input = sim
   input.rcs = true; // cold-gas thrusters for the flip
   input.translate = false;
   const point = (ang, thr) => { input.point = ang; input.throttle = clamp(thr, 0, 1); };
-  const retro = Math.atan2(-v.vy, -v.vx);
+  // Retrograde is meaningless when slow or still climbing low down: hold engines-down (nose up) instead,
+  // so a booster dropped early never noses over and has to swing back before it can brake.
+  const spdR = Math.hypot(v.vx, v.vy);
+  const retro = (spdR < 90 || (vr > -40 && alt < 8000)) ? rho : Math.atan2(-v.vy, -v.vx);
   // Ballistic impact estimate, no drag.
   const tFall = (vr + Math.sqrt(Math.max(0, vr * vr + 2 * g * Math.max(0, h)))) / g;
   let pred = err + vt * tFall * (atm.frac > 0.2 ? 0.75 : 0.92);
