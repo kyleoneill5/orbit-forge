@@ -509,12 +509,31 @@ async function sectionStaging(browser, device) {
   await p.shot('staging-ignition');
   const boost = await p.page.evaluate(() => { const s = window.__OF.state.sim; const b = s.vessels[s.vessels.length - 1]; return { auto: !!b.autoInput, tgt: b.recTgt && b.recTgt.kind }; });
   check(device, 'staging', 'booster gets its own flight computer for the return', boost.auto, JSON.stringify(boost));
+  // Switching craft must never cut the upper stage's engines, autopilot or not.
+  const upperState = () => p.page.evaluate(() => { const s = window.__OF.state.sim; const u = s.vessels[0]; return { t: s.t, thr: s.active === 0 ? s.input.throttle : (u.autoInput ? u.autoInput.throttle : 0), lit: u.parts.reduce((a, q) => a + (q.gone ? 0 : q.thrNow || 0), 0), spd: Math.hypot(u.vx, u.vy), active: s.active }; });
+  const u0 = await upperState();
+  await p.press('switch');
+  const tSw = await p.page.evaluate(() => window.__OF.state.sim.t);
+  await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 3, tSw, 60000);
+  const u1 = await upperState();
+  check(device, 'staging', 'upper stage keeps burning while you fly the booster (manual throttle)', u1.active !== 0 && u1.thr > 0.5 && u1.lit > 0.3,
+    'thr ' + u1.thr.toFixed(2) + ', engines ' + u1.lit.toFixed(2) + ', speed ' + u0.spd.toFixed(0) + ' -> ' + u1.spd.toFixed(0) + ' m/s');
+  await p.press('switch');
+  await p.frames(4);
+  const u2 = await upperState();
+  check(device, 'staging', 'switching back keeps the upper stage throttle and plume', u2.active === 0 && u2.thr > 0.5 && u2.lit > 0.3, 'thr ' + u2.thr.toFixed(2) + ', engines ' + u2.lit.toFixed(2));
   // Hand the upper stage to the autopilot (as a player would), then fly the booster.
   await p.press('auto');
   await sleep(300);
   await p.press('switch');
   const fb = await p.fs();
   check(device, 'staging', 'Switch craft moves control to the booster', /stage/i.test(fb.name) && fb.recover, fb.name + ' recover ' + fb.recover);
+  {
+    const a0 = await upperState();
+    await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 3, a0.t, 60000);
+    const a1 = await upperState();
+    check(device, 'staging', 'upper stage keeps burning on autopilot while you fly the booster', a1.thr > 0.05 && a1.lit > 0.05, 'thr ' + a1.thr.toFixed(2) + ', speed ' + a0.spd.toFixed(0) + ' -> ' + a1.spd.toFixed(0) + ' m/s');
+  }
   await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
   // Let the flight computer bring it home (player can take over any time with throttle/steer).
   for (let i = 0; i < 6; i++) await p.press('warp-up');
@@ -533,6 +552,7 @@ async function sectionStaging(browser, device) {
 }
 
 /** Autopilot flight to orbit, following the booster down on the way. */
+const upperOf = (p) => p.page.evaluate(() => { const s = window.__OF.state.sim; const u = s.vessels[0]; return { t: s.t, thr: s.active === 0 ? s.input.throttle : (u.autoInput ? u.autoInput.throttle : 0), lit: u.parts.reduce((a, q) => a + (q.gone ? 0 : q.thrNow || 0), 0), spd: Math.hypot(u.vx, u.vy), active: s.active }; });
 async function flyToOrbit(p, device, id, area, opts = {}) {
   await pickRocket(p, id);
   await launchFromBuilder(p);
@@ -564,7 +584,26 @@ async function flyToOrbit(p, device, id, area, opts = {}) {
       await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
       if (opts.follow) {
         await sleep(1500);
+        // 1) Autopilot off, engines still burning by hand: switching away must not cut them, and the stage keeps speeding up.
+        await p.press('auto');
+        const m0 = await upperOf(p);
         await p.press('switch');
+        await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 4, m0.t, 60000);
+        const m1 = await upperOf(p);
+        check(device, area, id + ': upper stage keeps burning and speeding up while you fly the booster (autopilot off)', m1.active !== 0 && m1.thr > 0.3 && m1.lit > 0.3 && m1.spd > m0.spd + 5,
+          'thr ' + m1.thr.toFixed(2) + ', engines ' + m1.lit.toFixed(2) + ', speed ' + m0.spd.toFixed(0) + ' -> ' + m1.spd.toFixed(0) + ' m/s');
+        await p.press('switch');
+        await p.frames(4);
+        const m2 = await upperOf(p);
+        check(device, area, id + ': switching back to the upper stage keeps its throttle and plume', m2.active === 0 && m2.thr > 0.3 && m2.lit > 0.3, 'thr ' + m2.thr.toFixed(2) + ', engines ' + m2.lit.toFixed(2));
+        await p.press('auto');
+        // 2) Autopilot on: same, the stage flies itself while you fly the booster.
+        const a0 = await upperOf(p);
+        await p.press('switch');
+        await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 4, a0.t, 60000);
+        const a1 = await upperOf(p);
+        check(device, area, id + ': upper stage keeps burning and speeding up on autopilot while you fly the booster', a1.active !== 0 && a1.thr > 0.05 && a1.lit > 0.05 && a1.spd > a0.spd + 5,
+          'thr ' + a1.thr.toFixed(2) + ', speed ' + a0.spd.toFixed(0) + ' -> ' + a1.spd.toFixed(0) + ' m/s');
         const fb = await p.fs();
         followed = /stage/i.test(fb.name);
         const done = await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; if (Math.hypot(v.x, v.y) - 400000 < 1800 && !window.__shotLow) { window.__shotLow = 1; } return v.landed || v.exploded || v.caught; }, null, 600000);
