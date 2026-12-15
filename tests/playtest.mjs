@@ -497,7 +497,8 @@ async function sectionStaging(browser, device) {
   const bl = await p.page.evaluate(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; const l = s.log.landings.filter((x) => x.name === v.name).pop(); return l ? { kind: l.kind, speed: l.speed } : null; });
   check(device, 'staging', 'booster flies back and lands softly on the pad or Iron Deck', home && fl.landed && !fl.exploded && bl && /pad|barge/.test(bl.kind) && bl.speed < 3,
     JSON.stringify(bl) + ' / ' + fl.notes.slice(-3).join(' / '));
-  check(device, 'staging', 'no hard landings or crashes', !fl.notes.some((n) => /hard landing|lost at sea|destroyed|crash/i.test(n)), fl.notes.filter((n) => /hard|lost|destroy|crash/i.test(n)).join(' / '));
+  const lost = await p.page.evaluate(() => window.__OF.state.sim.vessels.filter((x) => x.exploded).map((x) => x.name + ' @' + (x.maxAlt | 0) + 'm max, t' + (window.__OF.state.sim.t | 0)));
+  check(device, 'staging', 'no hard landings or crashes', !lost.length && !fl.notes.some((n) => /hard landing|lost at sea|destroyed|crash/i.test(n)), fl.notes.filter((n) => /hard|lost|destroy|crash/i.test(n)).join(' / ') + ' ' + lost.join('; '));
   await p.page.evaluate(() => { window.__OF.state.zoom = 2.2; });
   await sleep(1500);
   await p.shot('booster-landed');

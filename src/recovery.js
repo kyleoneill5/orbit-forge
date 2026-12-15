@@ -198,7 +198,9 @@ export function guideRecovery(sim, tgt, v = sim.vessels[sim.active], input = sim
   // Tower: hold a little above the arms until lined up, then settle in.
   const hT = tgt.kind === 'tower' ? h - 35 * clamp((Math.abs(err) - 4) / 20, 0, 1) : h;
   if (tgt.kind === 'tower' && hT < 10) vdes = clamp(-hT * 0.35, -2.5, 2.5);
-  const vtDes = clamp(-err * (h < 2500 ? 0.25 : 0.12), -150, 150);
+  // Braking curve: never carry more sideways speed than the tilt-limited engines can take off before the target.
+  const aLat = 3;
+  const vtDes = -Math.sign(err) * Math.min(150, Math.sqrt(2 * aLat * Math.abs(err)), Math.abs(err) * (h < 2500 ? 0.25 : 0.12));
   let ay = g + clamp((vdes - vr) * 2.2, -g, aNet);
   let ax = clamp((vtDes - vt) * 1.2, -0.6 * aT2, 0.6 * aT2);
   if (h < 60 && Math.abs(err) < 40) {
