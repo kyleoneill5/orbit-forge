@@ -495,14 +495,25 @@ function nextWarp(w, dir) {
 export function switchVessel(sim, dir) {
   if (sim.vessels.length < 2) return;
   const was = sim.vessels[sim.active];
-  // Leaving a craft hands it to its flight computer if it has one, else cuts its engines.
-  if (was && !was.autoInput) was.throttle = 0;
+  // Leaving a craft never cuts its engines: it keeps the throttle, heading and SAS you left it with
+  // (and its flight computer, if it has one, keeps flying it from there).
+  if (was && !was.exploded) {
+    const keep = { ...sim.input, stickX: 0, stickY: 0 };
+    if (keep.point == null && (keep.sas === 'hold' || keep.sas === 'off' || !keep.sas)) { keep.point = was.angle; keep.sas = 'off'; }
+    was.autoInput = was.autoInput ? { ...was.autoInput, throttle: keep.throttle, point: was.autoInput.point ?? keep.point } : keep;
+    if (was.autoAscent) was.autoInput = { ...keep, ...was.autoInput, throttle: keep.throttle };
+  }
   for (let k = 0; k < sim.vessels.length; k++) {
     sim.active = (sim.active + dir + sim.vessels.length) % sim.vessels.length;
     const v = sim.vessels[sim.active];
     if (!v.exploded) {
-      sim.input.throttle = v.throttle || 0;
+      // Pick up exactly where the craft is: same throttle (a burn in progress stays lit), same SAS.
+      const ai = v.autoInput;
+      sim.input.throttle = ai ? (ai.throttle || 0) : (v.throttle || 0);
+      sim.input.sas = ai && ai.sas && ai.sas !== 'off' ? ai.sas : sim.input.sas;
+      sim.input.rcs = ai ? !!ai.rcs : sim.input.rcs;
       sim.input.point = null;
+      sim.input.stickX = 0;
       return;
     }
   }
@@ -619,6 +630,8 @@ function canRails(sim) {
     if (v.autoAscent && !v.exploded) return false;
     if (v.exploded || v.landed || v.dockedTo) continue;
     if ((v.throttle || 0) > 0.02 && v === activeVessel(sim) && sim.input.throttle > 0.02) return false;
+    // A background craft that is still burning needs real physics too.
+    if (v !== activeVessel(sim) && v.autoInput && (v.autoInput.throttle || 0) > 0.02) return false;
     if (v.pending) return false;
     if (v.hook && !v.hook.released) return false;
     const body = sim.system[v.soi];

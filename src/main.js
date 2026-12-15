@@ -508,8 +508,8 @@ function buildHud() {
   const left = el('div', { class: 'hud-left' });
   const steerL = el('button', { class: 'steer', type: 'button', 'data-action': 'steer-left', 'aria-label': 'Rotate left', html: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
   const steerR = el('button', { class: 'steer', type: 'button', 'data-action': 'steer-right', 'aria-label': 'Rotate right', html: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
-  hold(steerL, () => { state.steerTouch = 1; if (state.auto) setAuto(false); }, () => { state.steerTouch = 0; });
-  hold(steerR, () => { state.steerTouch = -1; if (state.auto) setAuto(false); }, () => { state.steerTouch = 0; });
+  hold(steerL, () => { state.steerTouch = 1; state.steerLatch = 1; if (state.auto) setAuto(false); }, () => { state.steerTouch = 0; });
+  hold(steerR, () => { state.steerTouch = -1; state.steerLatch = -1; if (state.auto) setAuto(false); }, () => { state.steerTouch = 0; });
   left.append(
     el('div', { class: 'row' }, [steerL, steerR]),
     el('div', { class: 'row' }, [
@@ -649,7 +649,7 @@ function updateHud(force) {
     ui.append(el('div', { class: 'ended pause' }, [el('div', { class: 'pause-card' }, [
       el('h2', { text: 'Vehicle lost' }), el('p', { text: sim.ended || '' }),
       btn('Restart flight', 'restart', () => startFlight(), 'primary wide'),
-      btn('Switch craft', 'switch-after', () => { document.querySelector('.ended')?.remove(); switchVessel(sim, 1); }, 'wide'),
+      ...(sim.vessels.some((o) => o !== v && !o.exploded) ? [btn('Fly the other craft', 'switch-after', () => { document.querySelector('.ended')?.remove(); switchCraft(sim); updateHud(true); }, 'wide')] : []),
       btn('Back to builder', 'to-builder', () => openBuilder(state.sandbox), 'wide'),
     ])]));
   }
@@ -661,7 +661,7 @@ window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   if (state.screen !== 'flight' && state.screen !== 'map') return;
   const k = e.code;
-  if (KEYMAP[k]) { state.keys.add(KEYMAP[k]); if (KEYMAP[k] === 'left' || KEYMAP[k] === 'right') { if (state.auto) setAuto(false); } e.preventDefault(); return; }
+  if (KEYMAP[k]) { keyPress(KEYMAP[k]); if (KEYMAP[k] === 'left' || KEYMAP[k] === 'right') { if (state.auto) setAuto(false); } e.preventDefault(); return; }
   if (e.repeat) return;
   switch (k) {
     case 'Space': e.preventDefault(); cmd('stage'); break;
@@ -683,8 +683,38 @@ window.addEventListener('keydown', (e) => {
     default: break;
   }
 });
-window.addEventListener('keyup', (e) => { if (KEYMAP[e.code]) state.keys.delete(KEYMAP[e.code]); });
-window.addEventListener('blur', () => state.keys.clear());
+window.addEventListener('keyup', (e) => { if (KEYMAP[e.code]) keyRelease(KEYMAP[e.code]); });
+window.addEventListener('blur', () => { for (const a of [...state.keys]) keyRelease(a); });
+
+// Held keys are timed in real time, not counted in frames: a tap between two slow frames still
+// counts, and holding for half a second moves the throttle the same amount at 10 fps or 120 fps.
+const keyTiming = { down: new Map(), pending: new Map(), last: performance.now() };
+function keyPress(a) {
+  if (state.keys.has(a)) return;
+  state.keys.add(a);
+  keyTiming.down.set(a, performance.now());
+}
+function keyRelease(a) {
+  if (!state.keys.has(a)) return;
+  state.keys.delete(a);
+  const now = performance.now();
+  const from = Math.max(keyTiming.down.get(a) || now, keyTiming.last);
+  keyTiming.pending.set(a, (keyTiming.pending.get(a) || 0) + Math.max(16, now - from));
+  keyTiming.down.delete(a);
+}
+/** Seconds each action was held since the last frame (taps included). */
+function takeKeyTime() {
+  const now = performance.now();
+  const out = {};
+  for (const a of ['up', 'down', 'left', 'right']) {
+    let ms = keyTiming.pending.get(a) || 0;
+    if (state.keys.has(a)) ms += now - Math.max(keyTiming.down.get(a) || now, keyTiming.last);
+    out[a] = Math.min(ms, 400) / 1000;
+  }
+  keyTiming.pending.clear();
+  keyTiming.last = now;
+  return out;
+}
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoomBy(e.deltaY > 0 ? 1.15 : 1 / 1.15); }, { passive: false });
 
 const canvasGesture = { pts: new Map(), moved: false, lastTap: 0, startDist: 0, startZoom: 1 };
@@ -730,11 +760,14 @@ canvas.addEventListener('pointercancel', endPtr);
 function applyKeys(dt) {
   const sim = state.sim;
   if (!sim) return;
-  const k = state.keys;
-  if (k.has('up')) setThrottle((sim.input.throttle || 0) + dt * 0.9);
-  if (k.has('down')) setThrottle((sim.input.throttle || 0) - dt * 0.9);
-  const keySteer = (k.has('left') ? 1 : 0) - (k.has('right') ? 1 : 0);
-  const steer = keySteer || state.steerTouch || 0;
+  const kt = takeKeyTime();
+  void dt;
+  if (kt.up) setThrottle((sim.input.throttle || 0) + kt.up * 0.9);
+  if (kt.down) setThrottle((sim.input.throttle || 0) - kt.down * 0.9);
+  const keySteer = (kt.left > 0 ? 1 : 0) - (kt.right > 0 ? 1 : 0);
+  // A button tap shorter than one frame still steers for that frame.
+  const steer = keySteer || state.steerTouch || state.steerLatch || 0;
+  state.steerLatch = 0;
   if (!state.auto && !state.recover) sim.input.stickX = steer;
   if (steer) {
     sim.input.point = null;

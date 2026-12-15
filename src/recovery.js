@@ -192,21 +192,26 @@ export function guideRecovery(sim, tgt, v = sim.vessels[sim.active], input = sim
   const aT2 = Math.max(0.1, maxThrust(v, atm.frac) / G.m);
   const aNet = Math.max(0.5, aT2 - g);
   let vdes = -Math.max(1.5, Math.min(Math.sqrt(2 * 0.45 * aNet * Math.max(0, h)), 2 + 0.3 * Math.max(0, h - 2)));
-  if (tgt.kind !== 'tower' && v._lb && h < 1.2 && Math.abs(vr) < 2.5) {
-    // Legs on the deck: engines off so it settles instead of hovering on a trickle of thrust.
+  if (tgt.kind !== 'tower' && v._lb && h < 1.5 && Math.abs(vr) < 2.5) {
+    // Last metre: just under hover thrust so it settles onto the legs softly and the engines can shut down.
     v._phase = 'landing';
-    point(rho, 0);
+    point(rho, h < 0.25 ? 0 : 0.85 * g / aT2);
     return;
+  }
+  if (tgt.kind !== 'tower' && Math.abs(err) > 8) {
+    // Still off to the side: don't arrive at the deck before the sideways closure can finish (hover-slide in).
+    const tLat = Math.abs(err) / Math.max(8, Math.abs(vt));
+    vdes = Math.max(vdes, -Math.max(1.5, h / Math.max(1, tLat)));
   }
   // Tower: hold a little above the arms until lined up, then settle in.
   const hT = tgt.kind === 'tower' ? h - 35 * clamp((Math.abs(err) - 4) / 20, 0, 1) : h;
   if (tgt.kind === 'tower' && hT < 10) vdes = clamp(-hT * 0.35, -2.5, 2.5);
   // Braking curve: never carry more sideways speed than the tilt-limited engines can take off before the target.
-  const aLat = 3;
+  const aLat = tgt.kind === 'tower' ? 3 : 2;
   const vtDes = -Math.sign(err) * Math.min(150, Math.sqrt(2 * aLat * Math.abs(err)), Math.abs(err) * (h < 2500 ? 0.25 : 0.12));
   let ay = g + clamp((vdes - vr) * 2.2, -g, aNet);
   let ax = clamp((vtDes - vt) * 1.2, -0.6 * aT2, 0.6 * aT2);
-  if (h < 60 && Math.abs(err) < 40) {
+  if (h < 60 && (tgt.kind === 'tower' ? Math.abs(err) < 40 : Math.abs(err) < 12 && Math.abs(vt) < 4)) {
     // Final metres: gentle, well-damped translation so the tilt never outruns the vehicle's slow rotation.
     ax = clamp(-vt * 0.9 - err * 0.12, -0.18 * aT2, 0.18 * aT2);
   }
@@ -220,7 +225,7 @@ export function guideRecovery(sim, tgt, v = sim.vessels[sim.active], input = sim
   }
   v._phase = 'landing';
   v._lb = true;
-  const tiltMax = h < 60 ? 0.12 : 0.45;
+  const tiltMax = h < 60 ? (tgt.kind !== 'tower' && Math.abs(vt) > 4 ? 0.22 : 0.12) : 0.45;
   const tilt = clamp(Math.atan2(ax, Math.max(ay, 0.5)), -tiltMax, tiltMax);
   // Vertical first: the throttle is set by what the vertical channel needs at this tilt.
   const thr = Math.min(1, Math.max(ay, 0) / (aT2 * Math.cos(tilt)));

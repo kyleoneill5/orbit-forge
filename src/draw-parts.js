@@ -96,23 +96,87 @@ function tilePattern(ctx) {
   return ctx.createPattern(c, 'repeat');
 }
 
+const tileSheets = new Map();
+/**
+ * Heat-shield tile sheet for the windward half of a cylinder of width w and height h:
+ * staggered hexagonal tiles about 0.5 m across, laid out at equal steps of arc so the
+ * columns foreshorten towards the limb the way real tiles do on a round hull.
+ */
+function tileSheet(w, h) {
+  const key = w.toFixed(2) + 'x' + h.toFixed(2);
+  if (tileSheets.has(key)) return tileSheets.get(key);
+  const ppm = Math.max(10, Math.min(28, 2048 / Math.max(h, w)));
+  const c = document.createElement('canvas');
+  const W = Math.ceil((w / 2) * ppm) + 2;
+  const H = Math.ceil(h * ppm) + 2;
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#08090b';
+  g.fillRect(0, 0, W, H);
+  const R = w / 2;
+  const tile = 0.5;
+  const cols = Math.max(4, Math.round((Math.PI / 2) * R / tile));
+  const rows = Math.ceil(h / (tile * 0.86));
+  const xAt = (th) => (R + R * Math.sin(th)) * ppm; // th from -pi/2 (limb) to 0 (centre line)
+  for (let r = 0; r < rows; r++) {
+    const y0 = H - (r + 1) * tile * 0.86 * ppm;
+    const y1 = y0 + tile * 0.86 * ppm;
+    const off = r % 2 ? 0.5 : 0;
+    for (let k = -1; k < cols + 1; k++) {
+      const ta = -Math.PI / 2 + ((k + off) / cols) * (Math.PI / 2);
+      const tb = -Math.PI / 2 + ((k + off + 1) / cols) * (Math.PI / 2);
+      if (ta >= 0) continue;
+      const xa = xAt(Math.max(-Math.PI / 2, ta));
+      const xb = xAt(Math.min(0, tb));
+      if (xb - xa < 0.4) continue;
+      const v = 20 + hash(r * 131 + k * 17) * 16 + (hash(r * 7 + k * 59) > 0.97 ? 22 : 0); // a few replaced, lighter tiles
+      g.fillStyle = 'rgb(' + v + ',' + (v + 1) + ',' + (v + 4) + ')';
+      const gap = Math.max(0.6, ppm * 0.025);
+      const mx = (xa + xb) / 2;
+      const hw = (xb - xa) / 2 - gap / 2;
+      const hy = (y1 - y0) / 2 - gap / 2;
+      const cy = (y0 + y1) / 2;
+      // Hexagon with flat sides left/right, pointy top/bottom (interlocks with the staggered row).
+      g.beginPath();
+      g.moveTo(mx, cy - hy * 1.18);
+      g.lineTo(mx + hw, cy - hy * 0.55);
+      g.lineTo(mx + hw, cy + hy * 0.55);
+      g.lineTo(mx, cy + hy * 1.18);
+      g.lineTo(mx - hw, cy + hy * 0.55);
+      g.lineTo(mx - hw, cy - hy * 0.55);
+      g.closePath();
+      g.fill();
+    }
+  }
+  // Soft sheen down the middle of each tile column band.
+  const sh = g.createLinearGradient(0, 0, W, 0);
+  sh.addColorStop(0, 'rgba(0,0,0,0.35)');
+  sh.addColorStop(0.55, 'rgba(255,255,255,0.05)');
+  sh.addColorStop(1, 'rgba(0,0,0,0.1)');
+  g.fillStyle = sh; g.fillRect(0, 0, W, H);
+  const out = { c, ppm };
+  tileSheets.set(key, out);
+  return out;
+}
+
 function tiles(ctx, w, clipFn, x0, x1, y0, y1) {
   ctx.save();
   clipFn();
   ctx.clip();
+  const h = y1 - y0;
+  const sheet = tileSheet(w, h);
+  // The tiled half ends on a sharp, slightly toothed line just past the centre.
   ctx.beginPath();
-  // Wavy tile boundary like the real windward/leeward line.
-  ctx.moveTo(x0, y0);
-  for (let y = y0; y <= y1; y += (y1 - y0) / 24) ctx.lineTo(x1 + Math.sin(y * 0.9) * w * 0.012, y);
-  ctx.lineTo(x0, y1);
-  ctx.closePath();
-  const pat = tilePattern(ctx);
-  const m = new DOMMatrix();
-  pat.setTransform(m.scaleSelf(0.012, 0.012));
-  ctx.fillStyle = pat;
-  ctx.fill();
-  ctx.fillStyle = shade(ctx, w, 0.8);
-  ctx.fill();
+  ctx.rect(x0, y0, x1 - x0, h);
+  ctx.clip();
+  ctx.save();
+  ctx.translate(-w / 2, y1);
+  ctx.scale(1 / sheet.ppm, -1 / sheet.ppm);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(sheet.c, 0, 0);
+  ctx.restore();
+  ctx.fillStyle = shade(ctx, w, 0.55);
+  ctx.fillRect(x0, y0, x1 - x0, h);
   ctx.restore();
 }
 

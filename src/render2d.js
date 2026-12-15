@@ -623,7 +623,32 @@ export function createRenderer(canvas) {
         drawPart(ctx, p, d, info);
       }
     }
-    // Exhaust pass.
+    // Exhaust pass. Near the ground the flame is cut off at the deck/terrain (it splashes into the dust instead of shining through the ground).
+    let clipped = false;
+    if (engines.length && alt < 900) {
+      const rad = Math.atan2(v.y, v.x);
+      let gr = body.radius + Math.max(0, sampleHeight(body.terrain, rad));
+      try {
+        for (const pl of worldPlatforms(sim)) {
+          if (pl.body !== body.id) continue;
+          let da = rad - pl.angle; da = Math.atan2(Math.sin(da), Math.cos(da));
+          if (Math.abs(da) * body.radius < 90 && pl.deck != null) gr = Math.max(gr, body.radius + pl.deck);
+        }
+      } catch { /* no platforms */ }
+      const ux = Math.cos(rad); const uy = Math.sin(rad);
+      const tx = -uy; const ty = ux;
+      const gx = ux * gr; const gy = uy * gr;
+      const far = 5000;
+      const pts = [[gx - tx * far, gy - ty * far], [gx + tx * far, gy + ty * far], [gx + tx * far + ux * far, gy + ty * far + uy * far], [gx - tx * far + ux * far, gy - ty * far + uy * far]].map(([x, y]) => w2s(x, y));
+      ctx.save();
+      clipped = true;
+      screenSpace();
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.clip();
+    }
     ctx.globalCompositeOperation = 'lighter';
     for (const e of engines) {
       const thr = e.p.thrNow || 0;
@@ -672,6 +697,7 @@ export function createRenderer(canvas) {
       const glowR = (e.d.w * 3.5 + 6) * (1 + (1 - atm.frac) * 1.5);
       drawGlow(ctx, 0, -e.d.h / 2 - e.d.w * 0.6, glowR, type === 'methalox' && atm.frac < 0.5 ? [190, 170, 255] : [255, 170, 80], 0.22 * thr);
     }
+    if (clipped) { ctx.restore(); ctx.globalCompositeOperation = 'lighter'; }
     // Hot-staging vent flames.
     if (hot > 0.02) {
       for (const { p, d } of ordered) {

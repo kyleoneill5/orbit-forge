@@ -85,6 +85,7 @@ class Player {
   async hold(action, ms, during) {
     const c = await this.center(this.sel(action));
     await this.down(c.x, c.y);
+    await this.frames(4); // the game has seen the press, however slow the frames are
     await sleep(ms * 0.6);
     const mid = during ? await during() : null;
     await sleep(ms * 0.4);
@@ -346,27 +347,51 @@ async function sectionControls(browser, device) {
   const lift1 = await p.fs();
   check(device, 'controls', 'liftoff: altitude and speed rise', lift1.alt > lift0.alt + 10 && lift1.spd > 5, 'alt ' + lift0.alt.toFixed(0) + ' -> ' + lift1.alt.toFixed(0) + ', spd ' + lift1.spd.toFixed(0));
   await p.shot('liftoff');
-  await p.page.evaluate(() => { window.__OF.state.zoom = 0.45; });
-  await sleep(500);
+  // Plume shot: engines in the upper third of the frame so the whole exhaust column, steam and dust show.
+  const frameEngines = (zoom, below) => p.page.evaluate(([z, b]) => {
+    const st = window.__OF.state; const v = st.sim.vessels[st.sim.active];
+    const ys = v.parts.filter((q) => !q.gone).map((q) => q.oy);
+    const h = Math.max(...ys) - Math.min(...ys);
+    st.zoom = z; st.pan = { x: 0, y: -(h * 0.5) - b };
+  }, [zoom, below]);
+  await frameEngines(0.75, 14);
+  await p.frames(4); await sleep(400);
+  await p.shot('liftoff-plume');
+  await frameEngines(0.32, 3);
+  await p.frames(4); await sleep(400);
   await p.shot('liftoff-closeup-engines');
-  await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1; window.__OF.state.pan = { x: 0, y: 0 }; });
   // Steering both ways, with gimbal.
+  const settle = () => p.waitFor(() => { const s = window.__OF.state.sim; return Math.abs(s.vessels[s.active].angVel || 0) < 0.003; }, null, 30000);
   for (const [dir, sign] of [['left', 1], ['right', -1]]) {
-    await sleep(1500); // let SAS settle the previous input
+    await settle(); // let SAS stop the previous rotation first
     const a0 = (await p.fs()).ang;
     let mid;
     if (p.touch) mid = await p.hold('steer-' + dir, 900, () => p.fs());
-    else { await p.page.keyboard.down(dir === 'left' ? 'KeyA' : 'KeyD'); await sleep(550); mid = await p.fs(); await sleep(350); await p.page.keyboard.up(dir === 'left' ? 'KeyA' : 'KeyD'); }
+    else { await p.page.keyboard.down(dir === 'left' ? 'KeyA' : 'KeyD'); await p.frames(4); await sleep(550); mid = await p.fs(); await sleep(350); await p.page.keyboard.up(dir === 'left' ? 'KeyA' : 'KeyD'); }
     const a1 = (await p.fs()).ang;
     check(device, 'controls', 'steer ' + dir + (p.touch ? ' (hold button)' : ' (' + (dir === 'left' ? 'A' : 'D') + ' held)'), Math.sign(mid.stick) === sign && (mid.angVel * sign > 0.005 || (a1 - a0) * sign > 0.002) && mid.gim > 0.001, 'stick ' + mid.stick.toFixed(2) + ' angVel ' + mid.angVel.toFixed(3) + ' dAng ' + (a1 - a0).toFixed(3) + ' gimbal ' + (mid.gim * 57.3).toFixed(1) + 'deg');
   }
   if (!p.touch) {
     // Arrow keys and the on-screen steer buttons with the mouse.
-    await sleep(1500);
+    await settle();
     const mid = await p.hold('steer-left', 900, () => p.fs());
-    check(device, 'controls', 'steer left (mouse on button)', mid.stick > 0 && mid.angVel > 0.005, 'angVel ' + mid.angVel.toFixed(3));
-    await p.page.keyboard.down('ArrowRight'); await sleep(400); const mr = await p.fs(); await p.page.keyboard.up('ArrowRight');
-    check(device, 'controls', 'steer right (arrow key)', mr.stick < 0, 'stick ' + mr.stick.toFixed(2));
+    check(device, 'controls', 'steer left (mouse on button)', mid.stick > 0 && mid.angVel > 0.005, 'stick ' + mid.stick.toFixed(2) + ' angVel ' + mid.angVel.toFixed(3));
+    await settle();
+    await p.page.keyboard.down('ArrowRight'); await p.frames(4); await sleep(400); const mr = await p.fs(); await p.page.keyboard.up('ArrowRight');
+    check(device, 'controls', 'steer right (arrow key)', mr.stick < 0 && mr.angVel < -0.005, 'stick ' + mr.stick.toFixed(2) + ' angVel ' + mr.angVel.toFixed(3));
+    // A quick tap between two frames must still register.
+    await settle();
+    const tap0 = (await p.fs()).ang;
+    const tapMax = await p.page.evaluate(() => new Promise((res) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA' }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA' }));
+      let n = 0; let best = 0; let stick = 0;
+      const f = () => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; best = Math.max(best, v.angVel || 0); stick = Math.max(stick, s.input.stickX || 0); if (++n >= 8) res({ best, stick }); else requestAnimationFrame(f); };
+      requestAnimationFrame(f);
+    }));
+    void tap0;
+    check(device, 'controls', 'one-frame key tap is not lost', tapMax.stick > 0 && tapMax.best > 0.0002, 'stick ' + tapMax.stick + ' peak angVel ' + tapMax.best.toFixed(4));
   }
   // SAS cycles, RCS toggles.
   const s0 = (await p.fs()).sas;
@@ -484,12 +509,31 @@ async function sectionStaging(browser, device) {
   await p.shot('staging-ignition');
   const boost = await p.page.evaluate(() => { const s = window.__OF.state.sim; const b = s.vessels[s.vessels.length - 1]; return { auto: !!b.autoInput, tgt: b.recTgt && b.recTgt.kind }; });
   check(device, 'staging', 'booster gets its own flight computer for the return', boost.auto, JSON.stringify(boost));
+  // Switching craft must never cut the upper stage's engines, autopilot or not.
+  const upperState = () => p.page.evaluate(() => { const s = window.__OF.state.sim; const u = s.vessels[0]; return { t: s.t, thr: s.active === 0 ? s.input.throttle : (u.autoInput ? u.autoInput.throttle : 0), lit: u.parts.reduce((a, q) => a + (q.gone ? 0 : q.thrNow || 0), 0), spd: Math.hypot(u.vx, u.vy), active: s.active }; });
+  const u0 = await upperState();
+  await p.press('switch');
+  const tSw = await p.page.evaluate(() => window.__OF.state.sim.t);
+  await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 3, tSw, 60000);
+  const u1 = await upperState();
+  check(device, 'staging', 'upper stage keeps burning while you fly the booster (manual throttle)', u1.active !== 0 && u1.thr > 0.5 && u1.lit > 0.3,
+    'thr ' + u1.thr.toFixed(2) + ', engines ' + u1.lit.toFixed(2) + ', speed ' + u0.spd.toFixed(0) + ' -> ' + u1.spd.toFixed(0) + ' m/s');
+  await p.press('switch');
+  await p.frames(4);
+  const u2 = await upperState();
+  check(device, 'staging', 'switching back keeps the upper stage throttle and plume', u2.active === 0 && u2.thr > 0.5 && u2.lit > 0.3, 'thr ' + u2.thr.toFixed(2) + ', engines ' + u2.lit.toFixed(2));
   // Hand the upper stage to the autopilot (as a player would), then fly the booster.
   await p.press('auto');
   await sleep(300);
   await p.press('switch');
   const fb = await p.fs();
   check(device, 'staging', 'Switch craft moves control to the booster', /stage/i.test(fb.name) && fb.recover, fb.name + ' recover ' + fb.recover);
+  {
+    const a0 = await upperState();
+    await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 3, a0.t, 60000);
+    const a1 = await upperState();
+    check(device, 'staging', 'upper stage keeps burning on autopilot while you fly the booster', a1.thr > 0.05 && a1.lit > 0.05, 'thr ' + a1.thr.toFixed(2) + ', speed ' + a0.spd.toFixed(0) + ' -> ' + a1.spd.toFixed(0) + ' m/s');
+  }
   await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
   // Let the flight computer bring it home (player can take over any time with throttle/steer).
   for (let i = 0; i < 6; i++) await p.press('warp-up');
@@ -508,6 +552,7 @@ async function sectionStaging(browser, device) {
 }
 
 /** Autopilot flight to orbit, following the booster down on the way. */
+const upperOf = (p) => p.page.evaluate(() => { const s = window.__OF.state.sim; const u = s.vessels[0]; return { t: s.t, thr: s.active === 0 ? s.input.throttle : (u.autoInput ? u.autoInput.throttle : 0), lit: u.parts.reduce((a, q) => a + (q.gone ? 0 : q.thrNow || 0), 0), spd: Math.hypot(u.vx, u.vy), active: s.active }; });
 async function flyToOrbit(p, device, id, area, opts = {}) {
   await pickRocket(p, id);
   await launchFromBuilder(p);
@@ -539,7 +584,26 @@ async function flyToOrbit(p, device, id, area, opts = {}) {
       await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
       if (opts.follow) {
         await sleep(1500);
+        // 1) Autopilot off, engines still burning by hand: switching away must not cut them, and the stage keeps speeding up.
+        await p.press('auto');
+        const m0 = await upperOf(p);
         await p.press('switch');
+        await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 4, m0.t, 60000);
+        const m1 = await upperOf(p);
+        check(device, area, id + ': upper stage keeps burning and speeding up while you fly the booster (autopilot off)', m1.active !== 0 && m1.thr > 0.3 && m1.lit > 0.3 && m1.spd > m0.spd + 5,
+          'thr ' + m1.thr.toFixed(2) + ', engines ' + m1.lit.toFixed(2) + ', speed ' + m0.spd.toFixed(0) + ' -> ' + m1.spd.toFixed(0) + ' m/s');
+        await p.press('switch');
+        await p.frames(4);
+        const m2 = await upperOf(p);
+        check(device, area, id + ': switching back to the upper stage keeps its throttle and plume', m2.active === 0 && m2.thr > 0.3 && m2.lit > 0.3, 'thr ' + m2.thr.toFixed(2) + ', engines ' + m2.lit.toFixed(2));
+        await p.press('auto');
+        // 2) Autopilot on: same, the stage flies itself while you fly the booster.
+        const a0 = await upperOf(p);
+        await p.press('switch');
+        await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 4, a0.t, 60000);
+        const a1 = await upperOf(p);
+        check(device, area, id + ': upper stage keeps burning and speeding up on autopilot while you fly the booster', a1.active !== 0 && a1.thr > 0.05 && a1.lit > 0.05 && a1.spd > a0.spd + 5,
+          'thr ' + a1.thr.toFixed(2) + ', speed ' + a0.spd.toFixed(0) + ' -> ' + a1.spd.toFixed(0) + ' m/s');
         const fb = await p.fs();
         followed = /stage/i.test(fb.name);
         const done = await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; if (Math.hypot(v.x, v.y) - 400000 < 1800 && !window.__shotLow) { window.__shotLow = 1; } return v.landed || v.exploded || v.caught; }, null, 600000);
@@ -550,7 +614,9 @@ async function flyToOrbit(p, device, id, area, opts = {}) {
         await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
         check(device, area, id + ' booster recovered (' + (fl.caught ? 'tower catch' : 'landing') + ')', done && (fl.landed || fl.caught) && !fl.exploded && !fl.notes.some((n) => /hard landing|lost at sea/i.test(n)), fl.notes.slice(-4).join(' / '));
         // Back to the upper stage, which kept flying itself.
+        if (await p.page.locator('.ended').count()) await p.press('switch-after');
         for (let k = 0; k < 4; k++) {
+          if (await p.page.locator('.ended').count()) break;
           await p.press('switch');
           const fu = await p.fs();
           if (fu.auto || !/stage/i.test(fu.name)) break;
