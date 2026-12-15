@@ -40,13 +40,33 @@ export class AudioBus {
       data[i] = b * 2.2;
     }
     this.noiseBuf = noise;
-    this.engineFilter = this.ctx.createBiquadFilter();
-    this.engineFilter.type = 'lowpass';
-    this.engineFilter.frequency.value = 240;
-    this.engineGain = this.ctx.createGain();
-    this.engineGain.gain.value = 0;
-    this.engineFilter.connect(this.engineGain);
-    this.engineGain.connect(this.sfx);
+    const white = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate);
+    const wd = white.getChannelData(0);
+    for (let i = 0; i < wd.length; i++) wd[i] = Math.random() * 2 - 1;
+    this.whiteBuf = white;
+    const layer = (type, freq, q = 0.7) => {
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = type;
+      filter.frequency.value = freq;
+      filter.Q.value = q;
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      filter.connect(gain);
+      gain.connect(this.sfx);
+      return { filter, gain };
+    };
+    this.rumble = layer('lowpass', 110, 0.6);
+    this.body = layer('bandpass', 280, 0.8);
+    this.crackle = layer('highpass', 1800, 0.4);
+    this.sub = this.ctx.createOscillator();
+    this.sub.type = 'sine';
+    this.sub.frequency.value = 48;
+    this.subGain = this.ctx.createGain();
+    this.subGain.gain.value = 0;
+    this.sub.connect(this.subGain);
+    this.subGain.connect(this.sfx);
+    this.engineFilter = this.rumble.filter;
+    this.engineGain = this.rumble.gain;
   }
 
   async resume() {
@@ -54,11 +74,23 @@ export class AudioBus {
     if (this.ctx && this.ctx.state === 'suspended') await this.ctx.resume();
     this.started = true;
     if (!this.engine && this.ctx) {
-      this.engine = this.ctx.createBufferSource();
-      this.engine.buffer = this.noiseBuf;
-      this.engine.loop = true;
-      this.engine.connect(this.engineFilter);
-      this.engine.start();
+      const start = (node) => {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        src.loop = true;
+        src.connect(node.filter);
+        src.start();
+        return src;
+      };
+      this.engine = start(this.rumble);
+      this.engineBody = start(this.body);
+      const crack = this.ctx.createBufferSource();
+      crack.buffer = this.whiteBuf;
+      crack.loop = true;
+      crack.connect(this.crackle.filter);
+      crack.start();
+      this.engineCrack = crack;
+      this.sub.start();
     }
   }
 
@@ -69,12 +101,19 @@ export class AudioBus {
   }
 
   engineSet(throttle, plume = 'kerolox') {
-    if (!this.engineGain || !this.started) return;
+    if (!this.rumble || !this.started) return;
     const t = this.ctx.currentTime;
-    const gain = Math.min(0.45, throttle * 0.38);
-    this.engineGain.gain.setTargetAtTime(gain, t, 0.05);
-    const base = plume === 'methalox' ? 520 : plume === 'nuclear' ? 180 : plume === 'fusion' ? 900 : plume === 'ion' ? 1400 : 280;
-    this.engineFilter.frequency.setTargetAtTime(base + throttle * 900, t, 0.08);
+    const k = Math.max(0, Math.min(1, throttle));
+    const meth = plume === 'methalox';
+    const ion = plume === 'ion';
+    this.rumble.gain.gain.setTargetAtTime(k * (ion ? 0.05 : 0.42), t, 0.06);
+    this.rumble.filter.frequency.setTargetAtTime(70 + k * (meth ? 90 : 55), t, 0.08);
+    this.body.gain.gain.setTargetAtTime(k * (ion ? 0.04 : 0.22), t, 0.05);
+    this.body.filter.frequency.setTargetAtTime((meth ? 420 : ion ? 1600 : 240) + k * 380, t, 0.07);
+    this.crackle.gain.gain.setTargetAtTime(k * (ion ? 0.02 : 0.07), t, 0.04);
+    this.crackle.filter.frequency.setTargetAtTime(1400 + k * 2200, t, 0.05);
+    this.sub.frequency.setTargetAtTime(ion ? 90 : 36 + k * 28, t, 0.08);
+    this.subGain.gain.setTargetAtTime(k * (ion ? 0.02 : 0.16), t, 0.06);
   }
 
   tick(dt, mood) {

@@ -286,7 +286,7 @@ function updateReadout() {
   const r = vehicleReadout(state.sim);
   if (!r) return;
   node.innerHTML = `<div><b>${fmtDist(r.alt)}</b><span>Alt</span></div>
-    <div><b>${fmtSpeed(r.speed)}</b><span>Speed</span></div>
+    <div><b>${fmtSpeed(r.speed)}</b><span>${r.alt > 80000 ? 'Speed · scaled' : 'Speed'}</span></div>
     <div><b>${Number.isFinite(r.apo) && r.apo > 0 && r.apo < 5e7 ? fmtDist(r.apo) : 'Ballistic'}</b><span>Apo</span></div>
     <div><b>${Math.round((state.sim.input.throttle || 0) * 100)}%</b><span>Throttle</span></div>`;
 }
@@ -409,6 +409,7 @@ function placeOrbit(alt) {
   v.vy = Math.cos(ang) * speed;
   v.angle = ang + Math.PI / 2;
   sim.input.throttle = 0;
+  return v;
 }
 
 const params = new URLSearchParams(location.search);
@@ -417,13 +418,14 @@ if (shot === 'builder') openBuilder(true);
 else if (shot === 'launch' || shot === 'ascent' || shot === 'liftoff') {
   openBuilder(true);
   startFlight();
-  const target = shot === 'ascent' ? 22 : shot === 'liftoff' ? 1.4 : 5;
+  const target = shot === 'ascent' ? 8 : shot === 'liftoff' ? 1.6 : 5;
   const sim = state.sim;
   for (let i = 0; i < target * 60; i++) {
     guideAscent(sim);
     step(sim, 1 / 60);
   }
-  state.auto = shot === 'ascent';
+  state.auto = false;
+  state.tight = shot === 'ascent';
   sim.input.throttle = 1;
   updateReadout();
 } else if (shot === 'map' || shot === 'orbit') {
@@ -436,7 +438,8 @@ else if (shot === 'launch' || shot === 'ascent' || shot === 'liftoff') {
 } else if (shot === 'planet') {
   openBuilder(true);
   startFlight();
-  placeOrbit(220000);
+  const ship = placeOrbit(220000);
+  ship.angle += 0.7;
   state.auto = false;
   state.sim.input.throttle = 0;
   updateReadout();

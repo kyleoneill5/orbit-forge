@@ -1,8 +1,8 @@
 /** Equirectangular atlas. Eight rows, top to bottom: Earth, clouds, Moon, Mars, Venus, gas giant, ice, rock. */
 
-const W = 1024;
+const W = 2048;
 const ROWS = 8;
-const H = 128;
+const H = 256;
 
 function hash2(ix, iy) {
   const s = Math.sin(ix * 127.1 + iy * 311.7) * 43758.5453123;
