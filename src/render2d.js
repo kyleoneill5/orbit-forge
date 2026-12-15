@@ -606,9 +606,17 @@ export function createRenderer(canvas) {
     const hot = v.pending ? 1 : clamp(1 - (sim.t - hotT) / 0.8, 0, 1);
     for (const { p, d } of ordered) {
       if (p.inside && hasFairing) continue;
-      const { rot, flip } = partFrameTransform(p);
+      let { rot, flip } = partFrameTransform(p);
+      let hang = 0; let hangX = 0;
+      if (d.engine && rot) {
+        // Engines on a thrust ring fire straight down (that is how the physics treats them): hang them
+        // under the rim, nozzles down, instead of drawing them sideways.
+        const par = byUid.get(p.parent);
+        const pd = par && getPart(par.defId);
+        if (pd && (pd.shape === 'leviring' || /ring/.test(par.defId))) { rot = 0; flip = 1; hang = -(pd.h / 2 + d.h / 2) + 0.2; hangX = -Math.sign(p.ox - par.ox) * (d.w * 0.5 + 0.8); }
+      }
       ctx.setTransform(base);
-      ctx.translate(p.ox - geo.cx, p.oy - geo.cy);
+      ctx.translate(p.ox - geo.cx + hangX, p.oy - geo.cy + hang);
       ctx.rotate(rot);
       ctx.scale(flip, 1);
       const info = { t, gear: v.gear, scorch: v.scorch, chute: v.chute, sail: v.sail, bottom: geo.minY - p.oy, hot: d.shape === 'hotring' ? hot : 0 };

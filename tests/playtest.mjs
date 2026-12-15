@@ -713,7 +713,8 @@ async function sectionSecrets(browser, device) {
       await sleep(3500);
       f = await p.fs();
       await p.shot('secret-leviathan');
-      const a0 = f.alt; await sleep(6000); f = await p.fs();
+      // Measure over 8 s of game time (wall time varies with load).
+      const a0 = f.alt; await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 8, f.t, 90000); f = await p.fs();
       ok = f.lit.filter((x) => x === 'engine-ring').length === 6 && f.alt > a0 + 50 && !f.exploded;
       detail = f.lit.length + ' ring clusters lit, alt ' + a0.toFixed(0) + ' -> ' + f.alt.toFixed(0);
     } else if (id === 'helios') {
