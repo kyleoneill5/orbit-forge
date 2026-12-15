@@ -606,9 +606,17 @@ export function createRenderer(canvas) {
     const hot = v.pending ? 1 : clamp(1 - (sim.t - hotT) / 0.8, 0, 1);
     for (const { p, d } of ordered) {
       if (p.inside && hasFairing) continue;
-      const { rot, flip } = partFrameTransform(p);
+      let { rot, flip } = partFrameTransform(p);
+      let hang = 0; let hangX = 0;
+      if (d.engine && rot) {
+        // Engines on a thrust ring fire straight down (that is how the physics treats them): hang them
+        // under the rim, nozzles down, instead of drawing them sideways.
+        const par = byUid.get(p.parent);
+        const pd = par && getPart(par.defId);
+        if (pd && (pd.shape === 'leviring' || /ring/.test(par.defId))) { rot = 0; flip = 1; hang = -d.h * 0.3; hangX = -Math.sign(p.ox - par.ox) * (d.w * 0.5 + 0.8); }
+      }
       ctx.setTransform(base);
-      ctx.translate(p.ox - geo.cx, p.oy - geo.cy);
+      ctx.translate(p.ox - geo.cx + hangX, p.oy - geo.cy + hang);
       ctx.rotate(rot);
       ctx.scale(flip, 1);
       const info = { t, gear: v.gear, scorch: v.scorch, chute: v.chute, sail: v.sail, bottom: geo.minY - p.oy, hot: d.shape === 'hotring' ? hot : 0 };
@@ -772,7 +780,9 @@ export function createRenderer(canvas) {
         const dist = agl / Math.max(0.5, down);
         const gx = nx + dx * dist; const gy = ny + dy * dist;
         const tx = -uy; const ty = ux;
-        const strength = clamp(1 - agl / (plumeLen * 4 + 60), 0.15, 1) * power;
+        // Scale by how many bells are lit: a three-engine landing burn kicks up far less than a nine-engine liftoff.
+        const litFrac = e.p.bells ? Math.sqrt(Math.max(1, e.p.activeBells || e.p.bells) / e.p.bells) : 1;
+        const strength = clamp(1 - agl / (plumeLen * 4 + 60), 0.15, 1) * power * litFrac * (v.flew ? 0.6 : 1);
         const n = Math.ceil(strength * 5 * rate * (dtF * 60));
         for (let k = 0; k < n; k++) {
           const side = Math.random() < 0.5 ? -1 : 1;

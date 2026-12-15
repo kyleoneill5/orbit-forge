@@ -431,29 +431,36 @@ export function drawPlume(ctx, ew, type, thr, atm, t, seed, opts = {}) {
     ctx.fill();
   }
 
-  // Outer flame envelope.
+  // Outer flame envelope. In thick air it is painted (not added) so it reads as orange flame against
+  // a blue sky instead of washing out to pink-white; in vacuum it is a faint additive glow.
+  const prevOp = ctx.globalCompositeOperation;
+  const painted = atm > 0.25 && type !== 'ion' && type !== 'fusion';
+  if (painted) ctx.globalCompositeOperation = 'source-over';
+  const envA = painted ? 0.62 : 0.75 - vac * 0.4;
   let g = ctx.createLinearGradient(0, 0, 0, -L);
-  g.addColorStop(0, rgb(mid, 0.75 * envK * thrK));
-  g.addColorStop(0.18, rgb(outer, 0.5 * envK * thrK));
-  g.addColorStop(0.55, rgb(outer, 0.2 * envK * thrK));
+  g.addColorStop(0, rgb(mid, envA * envK * thrK));
+  g.addColorStop(0.18, rgb(outer, envA * 0.7 * envK * thrK));
+  g.addColorStop(0.55, rgb(outer, envA * 0.28 * envK * thrK));
   g.addColorStop(1, rgb(outer, 0));
   ctx.fillStyle = g;
   shape(ew * 0.98, wEnd, L, 0.35);
   ctx.fill();
+  ctx.globalCompositeOperation = prevOp;
 
   // Inner flame.
-  const L2 = L * (0.62 - vac * 0.18);
+  const L2 = L * (0.62 - vac * 0.3);
+  const inK = 1 - vac * 0.55; // vacuum exhaust is thin and translucent, not a solid white cone
   g = ctx.createLinearGradient(0, 0, 0, -L2);
-  g.addColorStop(0, rgb(c.core, 0.95 * Math.min(1, envK * 1.6)));
-  g.addColorStop(0.25, rgb(mid, 0.7 * envK * thrK));
-  g.addColorStop(0.7, rgb(outer, 0.25 * envK * thrK));
+  g.addColorStop(0, rgb(c.core, 0.95 * Math.min(1, envK * 1.6) * (1 - vac * 0.35)));
+  g.addColorStop(0.25, rgb(mid, 0.7 * envK * thrK * inK));
+  g.addColorStop(0.7, rgb(outer, 0.25 * envK * thrK * inK));
   g.addColorStop(1, rgb(outer, 0));
   ctx.fillStyle = g;
   shape(ew * 0.8, ew * (0.55 + vac * 2.2), L2, 0.2);
   ctx.fill();
 
   // White-hot core cone.
-  const L3 = ew * (1.5 + thr * 0.9) * (1 + vac * 0.6);
+  const L3 = ew * (1.5 + thr * 0.9) * (1 + vac * 0.15);
   g = ctx.createLinearGradient(0, 0, 0, -L3);
   g.addColorStop(0, rgb([255, 255, 255], 1 * alphaK));
   g.addColorStop(0.4, rgb(c.core, 0.85 * alphaK));
