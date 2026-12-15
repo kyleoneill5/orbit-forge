@@ -4,6 +4,7 @@ import { localToWorld } from './sim.js';
 import { atmosphere } from './physics.js';
 import { worldPlatforms } from './sim.js';
 import { sampleHeight } from './terrain.js';
+import { makePlanetAtlas } from './planettex.js';
 
 const VERT_FS = `#version 300 es
 void main() {
@@ -20,6 +21,8 @@ uniform float uZoom;
 uniform float uTime;
 uniform float uAlt;
 uniform float uOct;
+uniform sampler2D uAtlas;
+uniform float uHasTex;
 uniform int uMode;
 uniform int uCount;
 uniform vec4 uBody[8];
@@ -143,13 +146,49 @@ void main() {
       albedo = mix(vec3(0.35, 0.32, 0.3), vec3(0.62, 0.58, 0.52), n);
     }
 
+    float useTex = 0.0;
+    if (uHasTex > 0.5 && inside > 0.0 && uAlt >= 12000.0 && kind < 6.5) {
+      float z = sqrt(inside);
+      float lat = asin(clamp(p.y, -1.0, 1.0));
+      float lonS = atan(p.x, max(z, 0.001)) + uExtra[i].x;
+      float uu = fract(lonS * 0.159154943 + 0.5);
+      float vv = clamp(lat * 0.318309886 + 0.5, 0.0, 0.999);
+      float row = kind < 0.5 ? 0.0 : min(kind + 1.0, 7.0);
+      albedo = texture(uAtlas, vec2(uu, 1.0 - (row + vv) / 8.0)).rgb;
+      if (kind < 0.5) {
+        vec3 cl = texture(uAtlas, vec2(fract(uu + 0.37), 1.0 - (1.0 + vv) / 8.0)).rgb;
+        float cm = smoothstep(0.22, 0.55, cl.r);
+        albedo = mix(albedo, vec3(0.95, 0.96, 0.98), cm);
+        ocean = smoothstep(0.02, 0.14, albedo.b - max(albedo.r, albedo.g));
+      } else {
+        ocean = 0.0;
+        clouds = 0.0;
+      }
+      useTex = 1.0;
+    }
+
     if (inside > 0.0 && uAlt < 12000.0 && kind < 6.5) {
       float depth = R - dist;
       vec3 soil = kind < 0.5 ? vec3(0.03, 0.11, 0.22) : albedo * 0.4;
       float wave = 0.5 + 0.5 * sin(lon * 900.0 + face * 40.0);
-      soil += vec3(0.03, 0.05, 0.06) * wave * step(kind, 0.5);
+      soil += vec3(0.012, 0.02, 0.028) * wave * step(kind, 0.5);
       float haze = exp(-depth / 8.0);
       vec3 lit = mix(soil, vec3(0.28, 0.42, 0.55), clamp(haze, 0.0, 0.45));
+      col = lit;
+      covered = 1.0;
+    } else if (inside > 0.0 && useTex > 0.5) {
+      float diff = clamp(ndl * 0.82 + 0.22, 0.1, 1.0);
+      vec3 lit = albedo * (0.08 + diff);
+      if (kind < 0.5) {
+        vec3 Hh = normalize(sun + vec3(0.0, 0.15, 1.0));
+        float spec = pow(max(dot(N, Hh), 0.0), 48.0);
+        lit += vec3(0.7, 0.85, 1.0) * spec * max(ndl, 0.0) * ocean * 0.85;
+        float night = smoothstep(-0.15, -0.55, ndl) * (1.0 - ocean);
+        float city = step(0.93, hash(floor(vec2(lon * 120.0, face * 80.0))));
+        lit += vec3(1.0, 0.78, 0.42) * city * night * 0.7;
+      }
+      float fres = pow(1.0 - face, 2.6);
+      lit += vec3(0.45, 0.68, 1.0) * fres * 0.22;
       col = lit;
       covered = 1.0;
     } else if (inside > 0.0) {
@@ -194,12 +233,8 @@ void main() {
     vec3 horiz = vec3(0.62, 0.74, 0.84);
     vec3 zen = vec3(0.05, 0.16, 0.38);
     float elev = 0.4;
-    if (uCount > 0) {
-      vec2 up = normalize(uCam - uBody[0].xy);
-      vec2 dir = w - uCam;
-      elev = dot(normalize(dir), up);
-    }
-    vec3 grad = mix(horiz, zen, smoothstep(-0.05, 0.55, elev));
+    elev = gl_FragCoord.y / uRes.y;
+    vec3 grad = mix(horiz, zen, smoothstep(0.05, 0.62, elev));
     grad = mix(grad, vec3(0.0), smoothstep(20000.0, 90000.0, uAlt));
     col += grad + sky * smoothstep(0.2, 0.85, elev) * (1.0 - smoothstep(8000.0, 40000.0, uAlt));
   }
@@ -266,31 +301,24 @@ float noise(vec2 p){
   return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), u.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), u.x), u.y);
 }
 void main() {
-  float kind = vPack.x;
   float atm = vPack.y;
   float thr = vPack.z;
   float y = vUv.y;
-  float widen = mix(0.22, 0.95, pow(y, 0.65) * (0.35 + 0.65 * (1.0 - atm)));
-  float x = (vUv.x - 0.5) / max(widen, 0.05);
-  float n = noise(vec2(vUv.x * 6.0, y * 4.0 - uTime * (3.0 + thr * 6.0)));
-  float body = smoothstep(1.05, 0.15, abs(x) + (1.0 - n) * 0.18 * y);
-  float core = smoothstep(0.55, 0.0, abs(x)) * smoothstep(1.0, 0.05, y);
-  float diamonds = 0.0;
-  if (atm > 0.25 && y < 0.38) {
-    float bands = sin(y * mix(28.0, 14.0, atm) * 6.28318);
-    diamonds = pow(max(bands, 0.0), 12.0) * smoothstep(0.28, 0.0, abs(x)) * atm;
+  float x = abs(vUv.x - 0.5) * 2.0;
+  float n = noise(vec2(vUv.x * 8.0, y * 5.0 - uTime * (4.0 + thr * 8.0)));
+  float sheath = smoothstep(1.0, 0.15, x + (1.0 - n) * 0.12 * y);
+  float core = smoothstep(0.16, 0.0, x) * smoothstep(0.42, 0.02, y);
+  float fade = smoothstep(1.0, 0.05, y);
+  vec3 rgb = vCol * (0.75 + 0.35 * n);
+  rgb = mix(rgb, vec3(1.45, 1.25, 1.05), core);
+  if (atm > 0.4 && y < 0.48) {
+    float bands = pow(max(sin(y * mix(22.0, 11.0, atm) * 6.28318), 0.0), 16.0);
+    rgb += vec3(1.3, 1.15, 0.9) * bands * smoothstep(0.35, 0.0, x) * atm;
   }
-  vec3 ker = mix(vec3(0.85, 0.22, 0.02), vec3(1.0, 0.72, 0.25), core);
-  vec3 meth = mix(vec3(0.15, 0.25, 0.85), vec3(0.85, 0.95, 1.0), core);
-  vec3 pale = mix(vec3(0.55, 0.45, 0.85), vec3(1.0), core);
-  vec3 hot = kind > 4.5 ? pale : kind > 0.5 && kind < 1.5 ? meth : kind > 3.5 ? vec3(0.5, 1.0, 0.7) : ker;
-  if (kind > 2.5 && kind < 3.5) hot = mix(vec3(0.45, 0.15, 0.02), vec3(1.0, 0.7, 0.2), core);
-  vec3 rgb = hot * (0.45 + 1.4 * core);
-  rgb += vec3(1.0, 0.97, 0.85) * diamonds * 1.6;
-  rgb *= thr;
-  float alpha = body * smoothstep(1.0, 0.2, y) * (0.35 + 0.65 * thr);
-  alpha *= mix(0.95, 0.45, 1.0 - atm);
-  if (kind > 5.5) alpha *= 0.35;
+  rgb *= 0.35 + 0.65 * thr;
+  float alpha = sheath * fade * (0.22 + 0.28 * atm) * thr;
+  alpha = max(alpha, core * 0.92 * thr);
+  alpha *= mix(0.85, 0.4, 1.0 - atm);
   frag = vec4(rgb, alpha);
 }`;
 
@@ -477,6 +505,14 @@ export function createRenderer(canvas) {
   const blurProg = program(gl, COMP_VS, BLUR_FS);
   const thrProg = program(gl, COMP_VS, THR_FS);
 
+  const planetTex = tex();
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, makePlanetAtlas());
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+
   const spriteBuf = gl.createBuffer();
   const plumeBuf = gl.createBuffer();
   let spriteData = new Float32Array(65536);
@@ -485,7 +521,7 @@ export function createRenderer(canvas) {
   for (const p of PARTS) icons.set(p.id, paintIcon(p));
 
   const smoke = [];
-  const maxSmoke = 500;
+  const maxSmoke = 800;
   let scene = null;
   let ping = null;
   let pong = null;
@@ -595,9 +631,34 @@ export function createRenderer(canvas) {
     return [Math.cos(a) * r, Math.sin(a) * r];
   }
 
-  function spawnSmoke(x, y, vx, vy, life, size, white) {
+  function spawnSmoke(x, y, vx, vy, life, size, color) {
     if (smoke.length > maxSmoke) smoke.shift();
-    smoke.push({ x, y, vx, vy, life, max: life, size, white });
+    const col = color === true || color == null ? [0.86, 0.9, 0.93] : color === false ? [0.42, 0.36, 0.3] : color;
+    smoke.push({ x, y, vx, vy, life, max: life, size, col, grow: 3 + Math.random() * 4 });
+  }
+
+  function burst(x, y, n, speed, life, size, col) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = speed * (0.25 + Math.random());
+      spawnSmoke(x, y, Math.cos(a) * sp, Math.sin(a) * sp, life * (0.6 + Math.random() * 0.6), size * (0.5 + Math.random()), col);
+    }
+  }
+
+  function consumeFx(sim) {
+    if (!sim?.fx) return;
+    for (const fx of sim.fx) {
+      if (fx._vis || fx.x == null) continue;
+      fx._vis = true;
+      if (fx.type === 'explosion') {
+        burst(fx.x, fx.y, fx.big ? 36 : 22, fx.big ? 28 : 16, 1.6, fx.big ? 8 : 4, [1, 0.42, 0.08]);
+        burst(fx.x, fx.y, fx.big ? 18 : 10, 10, 2.8, 7, [0.22, 0.2, 0.18]);
+      } else if (fx.type === 'land') {
+        burst(fx.x, fx.y, 16, 12, 1.8, 3.5, [0.62, 0.5, 0.34]);
+      } else if (fx.type === 'stage' || fx.type === 'sep' || fx.type === 'hot') {
+        burst(fx.x, fx.y, 8, 8, 0.6, 1.4, [1, 0.72, 0.3]);
+      }
+    }
   }
 
   function updateSmoke(dt) {
@@ -608,7 +669,7 @@ export function createRenderer(canvas) {
       p.y += p.vy * dt;
       p.vx *= 0.985;
       p.vy *= 0.985;
-      p.size += dt * 2.5;
+      p.size += dt * (p.grow || 2.5);
       if (p.life <= 0) smoke.splice(i, 1);
     }
   }
@@ -623,6 +684,7 @@ export function createRenderer(canvas) {
       resize(cssW, cssH, q);
     }
     updateSmoke(dt || 0.016);
+    if (state.screen === 'flight' || state.screen === 'map') consumeFx(state.sim);
     const mode = state.screen === 'builder' ? 1 : state.screen === 'map' ? 2 : 0;
     setupCamera(state, cssW, cssH);
     const bodies = collectBodies(state);
@@ -656,7 +718,7 @@ export function createRenderer(canvas) {
     gl.uniform1f(gl.getUniformLocation(worldProg, 'uTime'), state.t || 0);
     gl.uniform1f(gl.getUniformLocation(worldProg, 'uAlt'), cam.alt || 0);
     gl.uniform1f(gl.getUniformLocation(worldProg, 'uOct'), quality === 'low' ? 3 : 5);
-    gl.uniform1i(gl.getUniformLocation(worldProg, 'uMode'), mode === 1 ? 1 : mode === 2 ? 2 : 0);
+    gl.uniform1i(gl.getUniformLocation(worldProg, 'uMode'), mode === 1 ? 1 : 0);
     gl.uniform1i(gl.getUniformLocation(worldProg, 'uCount'), bodies.length);
     const bodyArr = new Float32Array(8 * 4);
     const extraArr = new Float32Array(8 * 4);
@@ -666,6 +728,10 @@ export function createRenderer(canvas) {
     });
     gl.uniform4fv(gl.getUniformLocation(worldProg, 'uBody'), bodyArr);
     gl.uniform4fv(gl.getUniformLocation(worldProg, 'uExtra'), extraArr);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, planetTex);
+    gl.uniform1i(gl.getUniformLocation(worldProg, 'uAtlas'), 0);
+    gl.uniform1f(gl.getUniformLocation(worldProg, 'uHasTex'), 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     drawBuffer(spriteProg, spriteBuf, spriteData, sc, false);
@@ -678,8 +744,8 @@ export function createRenderer(canvas) {
         toClip(p.x - s, p.y - s), toClip(p.x + s, p.y - s),
         toClip(p.x + s, p.y + s), toClip(p.x - s, p.y + s),
       ];
-      const gray = p.white ? 0.78 : 0.5;
-      sm = quad(tmp, sm, clip, [[0, 0], [1, 0], [1, 1], [0, 1]], [gray, gray, gray], [0.9, 0, a * 0.22]);
+      const col = p.col || [0.8, 0.8, 0.8];
+      sm = quad(tmp, sm, clip, [[0, 0], [1, 0], [1, 1], [0, 1]], col, [0.9, 0, a * 0.42]);
     }
     if (sm) {
       gl.enable(gl.BLEND);
@@ -786,7 +852,10 @@ export function createRenderer(canvas) {
     const r = Math.hypot(v.x, v.y) || 1;
     const radial = Math.atan2(v.y, v.x);
     cam.alt = r - body.radius;
-    const view = cam.alt < 4000 ? 110 + cam.alt * 0.12 : 420 + cam.alt * 0.2;
+    const view = cam.alt < 600 ? 68 + cam.alt * 0.06
+      : cam.alt < 12000 ? 100 + cam.alt * 0.07
+      : cam.alt < 80000 ? 500 + cam.alt * 0.4
+      : Math.min((sim.system[v.soi].radius || 400000) * 2.2, 600 + cam.alt * 0.95);
     const bias = view * 0.28;
     cam.x = v.x - Math.cos(radial) * bias;
     cam.y = v.y - Math.sin(radial) * bias;
@@ -907,32 +976,78 @@ export function createRenderer(canvas) {
       const base = localToWorld(p.ox - cx, -hh + (p.oy - cy), v.angle);
       const bx = v.x + base.x;
       const by = v.y + base.y;
-      const thin = 0.35 + 0.65 * atm.frac;
-      const len = (22 + throttle * (d.plume === 'ion' ? 50 : 55)) * (0.75 + (1 - atm.frac) * 4.2);
-      const w0 = Math.max(0.45, d.w * 0.28) * (0.35 + 0.4 * throttle);
-      const w1 = w0 * (0.7 + (1 - atm.frac) * 6.5);
       const back = { x: -nose.x, y: -nose.y };
-      const a = [bx + side.x * w0, by + side.y * w0];
-      const b = [bx - side.x * w0, by - side.y * w0];
-      const c = [bx + back.x * len - side.x * w1, by + back.y * len - side.y * w1];
-      const ept = [bx + back.x * len + side.x * w1, by + back.y * len + side.y * w1];
-      const kind = plumeId(d.plume);
-      emit('plume', [a, b, c, ept].map((pt) => toClip(pt[0], pt[1])), [[0, 0], [1, 0], [1, 1], [0, 1]], [1, 1, 1], [kind, atm.frac, throttle]);
-      if (alt < 500 && throttle > 0.2 && Math.random() < (quality === 'low' ? 0.15 : 0.45)) {
-        const radial = Math.atan2(v.y, v.x);
-        const upx = Math.cos(radial); const upy = Math.sin(radial);
-        const sx = -Math.sin(radial); const sy = Math.cos(radial);
-        const spread = (Math.random() - 0.5) * 2;
-        const ground = body.radius + 4;
-        spawnSmoke(
-          Math.cos(radial) * ground + sx * spread * 18,
-          Math.sin(radial) * ground + sy * spread * 18,
-          sx * spread * 14 + upx * (2 + Math.random() * 4),
-          sy * spread * 14 + upy * (2 + Math.random() * 4),
-          2.8 + Math.random() * 1.5,
-          4 + Math.random() * 5,
-          true,
-        );
+      const vac = 1 - atm.frac;
+      const meth = d.plume === 'methalox';
+      const solid = d.plume === 'solid';
+      const sheath = meth ? [0.25, 0.48, 1] : solid ? [0.95, 0.38, 0.08] : [1, 0.38, 0.04];
+      const len = (18 + throttle * (d.plume === 'ion' ? 48 : 42)) * (0.7 + vac * 6);
+      const w0 = Math.max(0.7, d.w * 0.46);
+      const w1 = w0 * (0.42 + vac * 7);
+      const quadAt = (length, width0, width1) => {
+        const a = [bx + side.x * width0, by + side.y * width0];
+        const b = [bx - side.x * width0, by - side.y * width0];
+        const c = [bx + back.x * length - side.x * width1, by + back.y * length - side.y * width1];
+        const e = [bx + back.x * length + side.x * width1, by + back.y * length + side.y * width1];
+        return [a, b, c, e].map((pt) => toClip(pt[0], pt[1]));
+      };
+      emit('plume', quadAt(len, w0, w1), [[0, 0], [1, 0], [1, 1], [0, 1]], sheath, [plumeId(d.plume), atm.frac, throttle]);
+      const coreLen = len * (0.38 + vac * 0.25);
+      emit('plume', quadAt(coreLen, w0 * 0.18, w0 * (0.12 + vac * 0.8)), [[0, 0], [1, 0], [1, 1], [0, 1]], meth ? [0.7, 0.86, 1] : [1, 0.9, 0.7], [0, atm.frac, throttle]);
+      if (atm.frac > 0.4 && throttle > 0.25 && d.plume !== 'ion') {
+        const bars = 7;
+        for (let i = 0; i < bars; i++) {
+          const t = (i + 1) / (bars + 1);
+          const dist = t * coreLen * 0.9;
+          const ww = Math.max(0.55, w0 * (0.22 + t * 0.2));
+          const thick = 0.22 + t * 0.12;
+          const px = bx + back.x * dist;
+          const py = by + back.y * dist;
+          const hot = meth ? [0.75, 0.9, 1.4] : [1.5, 1.15, 0.7];
+          emit('sprite', [
+            toClip(px + side.x * ww + back.x * thick, py + side.y * ww + back.y * thick),
+            toClip(px - side.x * ww + back.x * thick, py - side.y * ww + back.y * thick),
+            toClip(px - side.x * ww - back.x * thick, py - side.y * ww - back.y * thick),
+            toClip(px + side.x * ww - back.x * thick, py + side.y * ww - back.y * thick),
+          ], [[0, 0], [1, 0], [1, 1], [0, 1]], hot, [0.15, 1.4, 0]);
+        }
+      }
+      const radial = Math.atan2(v.y, v.x);
+      const upx = Math.cos(radial);
+      const upy = Math.sin(radial);
+      const climb = v.vx * upx + v.vy * upy;
+      if (v === sim.vessels[sim.active] && throttle > 0.35) {
+        const sx = -Math.sin(radial);
+        const sy = Math.cos(radial);
+        const count = quality === 'low' ? 1 : 4;
+        if (alt < 260 && climb > 6) {
+          for (let k = 0; k < count; k++) {
+            const spread = (Math.random() - 0.5) * 2.2;
+            const ground = body.radius + 3;
+            spawnSmoke(
+              Math.cos(radial) * ground + sx * spread * 22,
+              Math.sin(radial) * ground + sy * spread * 22,
+              sx * spread * 18 + upx * (1 + Math.random() * 3),
+              sy * spread * 18 + upy * (1 + Math.random() * 3),
+              2.4 + Math.random() * 1.6,
+              7 + Math.random() * 10,
+              [0.9, 0.93, 0.95],
+            );
+          }
+        } else if (alt < 45) {
+          for (let k = 0; k < count; k++) {
+            const spread = (Math.random() - 0.5) * 1.4;
+            spawnSmoke(
+              bx + sx * spread * 8,
+              by + sy * spread * 8,
+              sx * spread * 10 - upx * Math.random() * 2,
+              sy * spread * 10 - upy * Math.random() * 2,
+              1.2 + Math.random(),
+              2.5 + Math.random() * 3,
+              [0.55, 0.44, 0.3],
+            );
+          }
+        }
       }
     }
     if ((v.heat || 0) > 120000 && atm.frac > 0.001) {

@@ -261,7 +261,22 @@ function startFlight() {
   gearB.addEventListener('click', () => state.sim?.commands.push('gear'));
   const sasB = el('button', { html: 'SAS' });
   sasB.addEventListener('click', () => state.sim?.commands.push('sas'));
-  tools.append(mapB, warpB, gearB, sasB);
+  const saveB = el('button', { html: 'Save' });
+  saveB.addEventListener('click', () => {
+    try { state.quick = JSON.stringify({ vessels: state.sim.vessels, active: state.sim.active, t: state.sim.t, log: state.sim.log }); } catch { /* ignore */ }
+  });
+  const loadB = el('button', { html: 'Load' });
+  loadB.addEventListener('click', () => {
+    if (!state.quick || !state.sim) return;
+    try {
+      const data = JSON.parse(state.quick);
+      state.sim.vessels = data.vessels;
+      state.sim.active = data.active;
+      state.sim.t = data.t;
+      state.sim.log = data.log;
+    } catch { /* ignore */ }
+  });
+  tools.append(mapB, warpB, gearB, sasB, saveB, loadB);
   ui.append(top, bottom, tools);
 }
 
@@ -381,19 +396,67 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
+function placeOrbit(alt) {
+  const sim = state.sim;
+  const v = sim.vessels[0];
+  const body = sim.system.earth;
+  const ang = sim.launchAngle || 0.4;
+  const r = body.radius + alt;
+  const speed = Math.sqrt(body.mu / r);
+  v.x = Math.cos(ang) * r;
+  v.y = Math.sin(ang) * r;
+  v.vx = -Math.sin(ang) * speed;
+  v.vy = Math.cos(ang) * speed;
+  v.angle = ang + Math.PI / 2;
+  sim.input.throttle = 0;
+}
+
 const params = new URLSearchParams(location.search);
 const shot = params.get('shot');
 if (shot === 'builder') openBuilder(true);
-else if (shot === 'launch' || shot === 'ascent') {
+else if (shot === 'launch' || shot === 'ascent' || shot === 'liftoff') {
   openBuilder(true);
   startFlight();
-  const target = shot === 'ascent' ? 38 : 6;
+  const target = shot === 'ascent' ? 22 : shot === 'liftoff' ? 1.4 : 5;
   const sim = state.sim;
   for (let i = 0; i < target * 60; i++) {
     guideAscent(sim);
     step(sim, 1 / 60);
   }
   state.auto = shot === 'ascent';
+  sim.input.throttle = 1;
+  updateReadout();
+} else if (shot === 'map' || shot === 'orbit') {
+  openBuilder(true);
+  startFlight();
+  placeOrbit(160000);
+  state.screen = 'map';
+  state.auto = false;
+  updateReadout();
+} else if (shot === 'planet') {
+  openBuilder(true);
+  startFlight();
+  placeOrbit(220000);
+  state.auto = false;
+  state.sim.input.throttle = 0;
+  updateReadout();
+} else if (shot === 'landing') {
+  openBuilder(true);
+  startFlight();
+  const sim = state.sim;
+  const v = sim.vessels[0];
+  const body = sim.system.earth;
+  const ang = sim.launchAngle || 0.4;
+  const r = body.radius + 22;
+  v.x = Math.cos(ang) * r;
+  v.y = Math.sin(ang) * r;
+  v.vx = -Math.cos(ang) * 3;
+  v.vy = -Math.sin(ang) * 3;
+  v.angle = ang;
+  sim.input.throttle = 0.62;
+  sim.commands.push('gear');
+  for (let i = 0; i < 50; i++) step(sim, 1 / 60);
+  state.auto = false;
   updateReadout();
 } else showTitle();
 
