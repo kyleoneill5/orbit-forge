@@ -9,6 +9,17 @@ function finish(k, profile, site = 'meridian') {
   return k.build;
 }
 
+/** Seat a payload on top of its upper stage, inside the fairing, instead of hanging off the side. */
+function tuck(part, parent) {
+  const pd = getPart(parent.defId);
+  const d = getPart(part.defId);
+  part.lx = 0;
+  part.ly = pd.h / 2 + d.h / 2 + 0.6;
+  part.lrot = 0;
+  part.inside = true;
+  return part;
+}
+
 export function buildHopper() {
   const k = stackBuilder('Hopper');
   const pod = k.setRoot('pod-pioneer');
@@ -30,7 +41,7 @@ export function buildAether(crew = false) {
   } else {
     k.setRoot('fairing');
     const satParent = k.below('tank-upper');
-    k.onto(satParent, 'payload-sat', 'right', 2, 0);
+    tuck(k.onto(satParent, 'payload-sat', 'right', 2, 0), satParent);
   }
   if (crew) k.below('tank-upper');
   k.below('engine-gale-vac');
@@ -50,7 +61,7 @@ export function buildAetherHeavy() {
   const k = stackBuilder('Aether Heavy');
   k.setRoot('fairing');
   const upper = k.below('tank-upper');
-  k.onto(upper, 'payload-sat', 'right', 3, 0);
+  tuck(k.onto(upper, 'payload-sat', 'right', 3, 0), upper);
   k.below('engine-gale-vac');
   k.below('interstage');
   k.below('guidance-ring');
@@ -58,6 +69,7 @@ export function buildAetherHeavy() {
   k.below('engine-nonet');
   k.sides(core, 'gridfin');
   k.pair(core, 'rcs-h');
+  k.pair(core, 'leg-h', 0, 'right2', 'left2');
 
   for (const side of ['right', 'left']) {
     const rad = k.onto(core, 'radial', side, 1, 0);
@@ -65,9 +77,9 @@ export function buildAetherHeavy() {
     tank.fuel = 330000;
     k.below('engine-nonet', 0, tank);
     k.onto(tank, 'nose-sharp', 'top');
-    k.pair(tank, 'gridfin');
-    k.pair(tank, 'leg-h', 0, 'right2', 'left2');
-    k.onto(tank, 'guidance-ring', 'top', 0, 1);
+    // Grid fins and legs on the outboard side only; the inboard side faces the core.
+    k.onto(tank, 'gridfin', side);
+    k.onto(tank, 'leg-h', side + '2');
   }
   const build = finish(k, 'heavy', 'meridian');
   build.badge = 'Three cores, twenty-seven engines';
@@ -89,8 +101,10 @@ export function buildColossus() {
   k.onto(a, 'gridfin-h', 'right');
   k.onto(a, 'gridfin-h', 'left');
   k.onto(a, 'gridfin-h', 'right', 0, 1);
-  k.pair(hull, 'flap', 0, 'right', 'left');
-  k.pair(hull, 'flap', 0, 'right2', 'left2');
+  // Forward flaps sit high on the nose section, aft flaps at the base of the ship.
+  const hullDef = getPart(hull.defId);
+  for (const f of k.pair(hull, 'flap', 0, 'right', 'left')) { f.ly = hullDef.h / 2 + 3.2; f.small = true; }
+  for (const f of k.pair(hull, 'flap', 0, 'right2', 'left2')) f.ly = -hullDef.h / 2 + 3.4;
   k.pair(d, 'rcs-h');
   k.pair(hull, 'rcs-h');
   const build = finish(k, 'colossus', 'spire');

@@ -24,7 +24,7 @@ function precachePlugin() {
       } catch {
         return;
       }
-      const body = `const CACHE='orbit-forge-v3';
+      const body = `const CACHE='orbit-forge-mxp4ewx8';
 const PRECACHE=${JSON.stringify(files.map((f) => './' + f))};
 self.addEventListener('install',(e)=>{e.waitUntil(caches.open(CACHE).then((c)=>c.addAll(PRECACHE)).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',(e)=>{e.waitUntil(caches.keys().then((keys)=>Promise.all(keys.filter((k)=>k!==CACHE).map((k)=>caches.delete(k)))).then(()=>self.clients.claim()));});

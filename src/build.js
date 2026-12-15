@@ -185,10 +185,13 @@ export function autoStage(build) {
     })
     .sort((a, b) => a.wy - b.wy || a.wx - b.wx);
   let stage = 0;
+  let lastDecY = null;
   for (const p of items) {
     const d = getPart(p.defId);
     if ((d.decoupler || d.fairing) && items.some((q) => q !== p && getPart(q.defId).engine && q.wy <= p.wy + 0.01)) {
-      stage += 1;
+      // Mirrored decouplers at the same height fire together (side boosters drop as a pair).
+      if (lastDecY == null || Math.abs(p.wy - lastDecY) > 0.05) stage += 1;
+      lastDecY = p.wy;
       p.stage = stage;
     } else {
       p.stage = stage;
@@ -385,12 +388,15 @@ export function stackBuilder(name) {
   }
   function outward(parent, defId, stage = 0) {
     const def = getPart(defId);
-    const cn = def.nodes.find((n) => n.id === 'left')
+    const pn = getPart(parent.defId).nodes.find((n) => n.id === 'outer')
+      || getPart(parent.defId).nodes.find((n) => n.dir === 'right');
+    layout(build);
+    // Keep the outboard part upright: meet a left-facing node with the part's right side.
+    const facesLeft = worldNode(parent, pn).nx < 0;
+    const cn = def.nodes.find((n) => n.id === (facesLeft ? 'right' : 'left'))
       || def.nodes.find((n) => n.kind === 'radial')
       || def.nodes.find((n) => n.id === 'top')
       || def.nodes[0];
-    const pn = getPart(parent.defId).nodes.find((n) => n.id === 'outer')
-      || getPart(parent.defId).nodes.find((n) => n.dir === 'right');
     const part = attach(build, defId, parent.uid, pn.id, cn.id, { stage });
     top = part;
     return part;

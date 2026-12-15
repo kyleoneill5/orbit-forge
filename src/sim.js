@@ -1,358 +1,4 @@
-import { getPart } from './parts.js';
-import { layout, pathCrossesDecoupler } from './build.js';
-import { createSystem, SITES, bodyLocalState, bodyAbsolute, PLANETS } from './solar.js';
-import { sampleHeight, surfaceNormal } from './terrain.js';
-import {
-  atmosphere, mapThrottle, orbitFromState, propagateOrbit, timeUntilNu, G0_STD,
-} from './physics.js';
-import { wrapPi, clamp } from './format.js';
-
-export const SPACE_ALT = 90000;
-export const ORBIT_ALT = 100000;
-
-function noseDir(angle) {
-  return { x: Math.cos(angle), y: Math.sin(angle) };
-}
-
-function rightDir(angle) {
-  return { x: Math.sin(angle), y: -Math.cos(angle) };
-}
-
-/** Local +y (nose) maps onto noseDir(angle). */
-export function localToWorld(lx, ly, angle) {
-  const t = angle - Math.PI / 2;
-  const c = Math.cos(t);
-  const s = Math.sin(t);
-  return { x: lx * c - ly * s, y: lx * s + ly * c };
-}
-
-function freshLog(siteId) {
-  return {
-    maxAlt: 0,
-    maxSpeed: 0,
-    maxQ: 0,
-    orbit: false,
-    apo: 0,
-    peri: -1,
-    landings: [],
-    crashes: 0,
-    catches: [],
-    docked: false,
-    transferred: 0,
-    visited: ['earth'],
-    downrange: 0,
-    siteId,
-    escaped: false,
-    notes: [],
-  };
-}
-
-export function createSim(opts = {}) {
-  return {
-    system: createSystem(),
-    t: 0,
-    warp: 1,
-    timeScale: 1,
-    cinematics: opts.cinematics ?? false,
-    realistic: !!opts.realistic,
-    vessels: [],
-    active: 0,
-    input: { stickX: 0, stickY: 0, throttle: 0, translate: false, sas: 'off', rcs: true },
-    commands: [],
-    fx: [],
-    notes: [],
-    log: freshLog(opts.siteId || 'meridian'),
-    siteId: opts.siteId || 'meridian',
-    downrange: opts.downrange ?? 190000,
-    node: null,
-    launchAngle: 0,
-    nextId: 1,
-    ended: null,
-  };
-}
-
-function note(sim, text) {
-  sim.notes.push({ t: sim.t, text });
-  if (sim.notes.length > 8) sim.notes.shift();
-  sim.log.notes.push(text);
-}
-
-export function activeVessel(sim) {
-  return sim.vessels[sim.active] || null;
-}
-
-function massProps(v) {
-  let m = 0;
-  let cx = 0;
-  let cy = 0;
-  for (const p of v.parts) {
-    if (p.gone) continue;
-    const d = getPart(p.defId);
-    const pm = d.dry + (p.fuel || 0);
-    m += pm;
-    cx += p.ox * pm;
-    cy += p.oy * pm;
-  }
-  if (m <= 0) return { m: 1, cx: 0, cy: 0, I: 1 };
-  cx /= m;
-  cy /= m;
-  let I = 0;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  let maxR = 0;
-  for (const p of v.parts) {
-    if (p.gone) continue;
-    const d = getPart(p.defId);
-    const pm = d.dry + (p.fuel || 0);
-    const dx = p.ox - cx;
-    const dy = p.oy - cy;
-    I += pm * (dx * dx + dy * dy + (d.w * d.w) * 0.08);
-    minY = Math.min(minY, p.oy - d.h / 2);
-    maxY = Math.max(maxY, p.oy + d.h / 2);
-    maxR = Math.max(maxR, Math.hypot(dx, dy) + Math.max(d.w, d.h) * 0.5);
-  }
-  return { m, cx, cy, I: Math.max(I, m * 8), minY, maxY, maxR };
-}
-
-function compile(build) {
-  layout(build);
-  const parts = build.parts.map((p) => {
-    const d = getPart(p.defId);
-    const bells = p.bellsOverride || d.bells || 1;
-    return {
-      uid: p.uid,
-      parent: p.parent,
-      defId: p.defId,
-      ox: p.wx,
-      oy: p.wy,
-      stage: p.stage || 0,
-      fuel: p.fuel || 0,
-      fuelMax: d.fuel || 0,
-      depth: p.depth || 0,
-      flip: p.flip || 1,
-      bells,
-      activeBells: bells,
-      gone: false,
-      fired: false,
-      lit: false,
-    };
-  });
-  const minStage = parts.filter((p) => getPart(p.defId).engine).reduce((a, p) => Math.min(a, p.stage), 0);
-  let powerMax = 0;
-  let solar = 0;
-  for (const p of parts) {
-    const d = getPart(p.defId);
-    powerMax += d.battery || 0;
-    solar += d.solar || 0;
-  }
-  return {
-    id: 0,
-    name: build.name || 'Ship',
-    profile: build.profile || 'custom',
-    blueprintId: build.blueprintId || null,
-    parts,
-    activated: Number.isFinite(minStage) ? minStage : 0,
-    pending: null,
-    throttle: 0,
-    gear: false,
-    chute: 0,
-    sail: build.profile === 'helios' ? 0 : 0,
-    exploded: false,
-    landed: false,
-    caught: false,
-    perfectCatch: false,
-    dockedTo: null,
-    holdAngle: null,
-    presetIndex: 0,
-    heat: 280,
-    power: powerMax,
-    powerMax: Math.max(40, powerMax),
-    solar,
-    soi: 'earth',
-    x: 0, y: 0, vx: 0, vy: 0,
-    angle: 0,
-    angVel: 0,
-    flagSpace: false,
-    hook: build.profile === 'hook'
-      ? { angle: 0.4, spin: 0.35, length: 18000, released: false, snapped: false }
-      : null,
-  };
-}
-
-function clearance(v) {
-  const props = massProps(v);
-  return props.cy - props.minY + (v.gear ? 2.4 : 0.4);
-}
-
-export function launch(sim, build, siteId = 'meridian') {
-  const site = SITES.find((s) => s.id === siteId) || SITES[0];
-  sim.siteId = site.id;
-  sim.log.siteId = site.id;
-  const body = sim.system[site.body];
-  const v = compile(build);
-  v.id = sim.nextId++;
-  v.soi = body.id;
-  const ang = site.angle;
-  sim.launchAngle = ang;
-  const h = sampleHeight(body.terrain, ang);
-  const ground = body.radius + Math.max(0, h);
-  const r = ground + clearance(v) + 0.3;
-  v.x = Math.cos(ang) * r;
-  v.y = Math.sin(ang) * r;
-  v.angle = ang;
-  v.vx = 0;
-  v.vy = 0;
-  if (v.profile === 'hook') {
-    const rr = body.radius + 160000;
-    const speed = Math.sqrt(body.mu / rr);
-    v.x = Math.cos(ang) * rr;
-    v.y = Math.sin(ang) * rr;
-    v.vx = -Math.sin(ang) * speed;
-    v.vy = Math.cos(ang) * speed;
-    v.angle = ang;
-  }
-  sim.vessels = [v];
-  sim.active = 0;
-  sim.t = 0;
-  sim.ended = null;
-  return v;
-}
-
-export function spawnOrbit(sim, build, bodyId, alt, angle, lead = 0) {
-  const body = sim.system[bodyId];
-  const v = compile(build);
-  v.id = sim.nextId++;
-  v.soi = bodyId;
-  const r = body.radius + alt;
-  const speed = Math.sqrt(body.mu / r);
-  const a = angle;
-  v.x = Math.cos(a) * r;
-  v.y = Math.sin(a) * r;
-  v.vx = -Math.sin(a) * speed;
-  v.vy = Math.cos(a) * speed;
-  v.angle = a + lead;
-  sim.vessels.push(v);
-  return v;
-}
-
-function platforms(sim) {
-  const site = SITES.find((s) => s.id === sim.siteId) || SITES[0];
-  const body = sim.system[site.body];
-  const list = [];
-  if (site.pad) list.push({ kind: 'pad', body: site.body, angle: site.angle, half: 46, deck: 1, name: 'Landing zone' });
-  if (site.barge) {
-    const angle = site.angle + sim.downrange / body.radius;
-    const h = sampleHeight(body.terrain, angle);
-    list.push({
-      kind: 'barge', body: site.body, angle,
-      half: 32, deck: h < 0 ? 8 : Math.max(8, h + 14), name: 'Iron Deck',
-    });
-  }
-  if (site.tower) {
-    list.push({
-      kind: 'tower', body: site.body, angle: site.angle, half: 18,
-      deck: 0, catch: true, catchAlt: 72, name: 'Talon Tower',
-    });
-  }
-  return list;
-}
-
-export function worldPlatforms(sim) {
-  return platforms(sim);
-}
-
-function engineList(v) {
-  const list = [];
-  for (const p of v.parts) {
-    if (p.gone) continue;
-    const d = getPart(p.defId);
-    if (!d.engine) continue;
-    if (p.stage > v.activated && !p.lit) continue;
-    list.push({ p, d });
-  }
-  if (v.profile === 'nova') return list;
-  return list;
-}
-
-function fuelAvailable(v, enginePart, type) {
-  let total = 0;
-  for (const t of v.parts) {
-    if (t.gone || t.fuel <= 0) continue;
-    if (getPart(t.defId).fuelType !== type) continue;
-    if (t.uid !== enginePart.uid && pathCrossesDecoupler(v.parts, enginePart.uid, t.uid)) continue;
-    total += t.fuel;
-  }
-  return total;
-}
-
-function drainFuel(v, enginePart, type, amount) {
-  let left = amount;
-  const tanks = v.parts.filter((t) => {
-    if (t.gone || t.fuel <= 0) return false;
-    if (getPart(t.defId).fuelType !== type) return false;
-    if (t.uid !== enginePart.uid && pathCrossesDecoupler(v.parts, enginePart.uid, t.uid)) return false;
-    return true;
-  });
-  tanks.sort((a, b) => {
-    const da = (a.ox - enginePart.ox) ** 2 + (a.oy - enginePart.oy) ** 2;
-    const db = (b.ox - enginePart.ox) ** 2 + (b.oy - enginePart.oy) ** 2;
-    return da - db;
-  });
-  for (const t of tanks) {
-    if (left <= 0) break;
-    const take = Math.min(t.fuel, left);
-    t.fuel -= take;
-    left -= take;
-  }
-  return amount - left;
-}
-
-function hasNextStage(v) {
-  return v.parts.some((p) => !p.gone && p.stage > v.activated && (getPart(p.defId).engine || getPart(p.defId).decoupler || getPart(p.defId).fairing));
-}
-
-function separateStage(sim, v, stageNum) {
-  for (const p of v.parts) {
-    const d = getPart(p.defId);
-    if (p.stage !== stageNum) continue;
-    if (d.fairing) {
-      p.gone = true;
-      for (const c of v.parts) if (c.parent === p.uid) c.parent = null;
-    }
-    if (d.decoupler) p.fired = true;
-  }
-  splitVessel(sim, v);
-  sim.fx.push({ type: 'stage', x: v.x, y: v.y, soi: v.soi });
-}
-
-function isDetached(p, parts) {
-  const by = Object.fromEntries(parts.map((x) => [x.uid, x]));
-  let cur = by[p.parent];
-  let guard = 0;
-  while (cur && guard++ < 40) {
-    if (cur.fired && getPart(cur.defId).decoupler) return true;
-    cur = by[cur.parent];
-  }
-  return false;
-}
-
-function components(parts) {
-  const seen = new Set();
-  const groups = [];
-  for (const p of parts) {
-    if (seen.has(p.uid)) continue;
-    const g = [];
-    const stack = [p];
-    seen.add(p.uid);
-    while (stack.length) {
-      const c = stack.pop();
-      g.push(c);
-      for (const o of parts) {
-        if (seen.has(o.uid)) continue;
-        if (o.parent === c.uid || c.parent === o.uid) {
-          seen.add(o.uid);
-          stack.push(o);
-        }
+[... earlier output omitted: 358 lines, 9509 characters dropped from the start ...]
       }
     }
     groups.push(g);
@@ -366,7 +12,20 @@ function splitVessel(sim, v) {
   const stay = v.parts.filter((p) => !detached.includes(p));
   if (!stay.length) return;
   const groups = components(detached);
+  const before = massProps(v);
+  const x0 = v.x;
+  const y0 = v.y;
+  const nose0 = noseDir(v.angle);
   v.parts = stay;
+  // Keep every piece exactly where it was in the world: each vessel's origin is its own centre of mass.
+  const after = massProps(v);
+  const sh = localToWorld(after.cx - before.cx, after.cy - before.cy, v.angle);
+  v.x = x0 + sh.x;
+  v.y = y0 + sh.y;
+  v._ccx = after.cx;
+  v._ccy = after.cy;
+  v.vx += nose0.x * 0.8;
+  v.vy += nose0.y * 0.8;
   for (const g of groups) {
     const ids = new Set(g.map((p) => p.uid));
     for (const p of g) if (!ids.has(p.parent)) p.parent = null;
@@ -384,11 +43,20 @@ function splitVessel(sim, v) {
       dockedTo: null,
       heat: v.heat * 0.4,
     };
-    nv.vx = v.vx;
-    nv.vy = v.vy;
-    const back = noseDir(v.angle);
-    nv.vx -= back.x * 1.4;
-    nv.vy -= back.y * 1.4;
+    const gp = massProps(nv);
+    const gs = localToWorld(gp.cx - before.cx, gp.cy - before.cy, v.angle);
+    nv.x = x0 + gs.x;
+    nv.y = y0 + gs.y;
+    nv._ccx = gp.cx;
+    nv._ccy = gp.cy;
+    const side = { x: -nose0.y, y: nose0.x };
+    const lateral = Math.sign(gp.cx - before.cx) * (Math.abs(gp.cx - before.cx) > 1 ? 1.6 : 0);
+    nv.vx = v.vx - nose0.x * 2.2 + side.x * lateral;
+    nv.vy = v.vy - nose0.y * 2.2 + side.y * lateral;
+    nv.angVel = (v.angVel || 0) + lateral * 0.025;
+    nv.sepT = sim.t;
+    nv.flew = true;
+    nv.parts.forEach((q) => { q.thrNow = 0; });
     sim.vessels.push(nv);
   }
   sim.fx.push({ type: 'sep', x: v.x, y: v.y, soi: v.soi });
@@ -411,6 +79,8 @@ function doStage(sim) {
     sim.fx.push({ type: 'hot', x: v.x, y: v.y, soi: v.soi });
   } else {
     separateStage(sim, v, next);
+    // Cold separation: let the spent stage fall clear before the next engine lights.
+    if (v.parts.some((p) => !p.gone && getPart(p.defId).engine && p.stage === next)) v.ignDelay = 1.1;
     note(sim, 'Stage');
   }
 }
@@ -423,6 +93,8 @@ function cycleEngines(v) {
   const n = presets[v.presetIndex];
   for (const p of clusters) p.activeBells = Math.min(p.bells, n);
 }
+
+export function runCommands(sim) { consume(sim); }
 
 function consume(sim) {
   const v = activeVessel(sim);
@@ -439,7 +111,13 @@ function consume(sim) {
       sim.input.sas = order[(i + 1) % order.length];
       if (sim.input.sas === 'hold' && v) v.holdAngle = v.angle;
     }
-    else if (c === 'warp+') sim.warp = nextWarp(sim.warp, 1);
+    else if (c === 'warp+') {
+      // Above 4x the craft goes on rails, which is only possible out of the air and off the engines.
+      const want = nextWarp(sim.warp, 1);
+      const was = sim.warp;
+      sim.warp = want;
+      if (want > 4 && !canRails(sim)) sim.warp = Math.max(was, 4);
+    }
     else if (c === 'warp-') sim.warp = nextWarp(sim.warp, -1);
     else if (c === 'sail' && v && v.profile === 'helios') v.sail = v.sail ? 0 : 1;
     else if (c === 'release' && v?.hook && !v.hook.released) releaseHook(sim, v);
@@ -459,11 +137,15 @@ function nextWarp(w, dir) {
 
 export function switchVessel(sim, dir) {
   if (sim.vessels.length < 2) return;
+  const was = sim.vessels[sim.active];
+  // Leaving a craft hands it to its flight computer if it has one, else cuts its engines.
+  if (was && !was.autoInput) was.throttle = 0;
   for (let k = 0; k < sim.vessels.length; k++) {
     sim.active = (sim.active + dir + sim.vessels.length) % sim.vessels.length;
     const v = sim.vessels[sim.active];
     if (!v.exploded) {
       sim.input.throttle = v.throttle || 0;
+      sim.input.point = null;
       return;
     }
   }
@@ -630,8 +312,15 @@ function sailPush(sim, v, dt) {
   const abs = absoluteOf(sim, v);
   const r = Math.hypot(abs.x, abs.y) || 1;
   const accel = 0.42 * (40_000_000 / Math.max(r, 6_000_000)) ** 2;
-  v.vx += (abs.x / r) * accel * dt;
-  v.vy += (abs.y / r) * accel * dt;
+  // Orbit pumping: the sail is turned edge-on while flying toward the Sun and tilted to catch light
+  // along the direction of travel while flying away, so each orbit climbs a little.
+  const sp = Math.hypot(v.vx, v.vy) || 1;
+  const ux = v.vx / sp; const uy = v.vy / sp;
+  const away = ux * (abs.x / r) + uy * (abs.y / r);
+  const k = v.soi === 'sun' ? 1 : Math.max(0, away) * 0.9;
+  if (v.soi === 'sun') { v.vx += (abs.x / r) * accel * dt; v.vy += (abs.y / r) * accel * dt; return; }
+  v.vx += ux * accel * k * dt;
+  v.vy += uy * accel * k * dt;
 }
 
 export function absoluteOf(sim, v) {
@@ -674,11 +363,11 @@ function checkSOI(sim, v) {
   }
 }
 
-function desiredAngle(sim, v) {
-  if (Number.isFinite(sim.input.point)) return sim.input.point;
+function desiredAngle(sim, v, inp = sim.input) {
+  if (Number.isFinite(inp.point)) return inp.point;
   const radial = Math.atan2(v.y, v.x);
   const vel = Math.atan2(v.vy, v.vx);
-  switch (sim.input.sas) {
+  switch (inp.sas) {
     case 'hold': return v.holdAngle ?? v.angle;
     case 'prograde': return vel;
     case 'retrograde': return vel + Math.PI;
@@ -690,6 +379,7 @@ function desiredAngle(sim, v) {
 
 function integrateVessel(sim, v, dt, isActive) {
   if (v.exploded) return;
+  if (v.caught) { v.vx = 0; v.vy = 0; v.angVel = 0; for (const q of v.parts) q.thrNow = 0; return; } // held by the tower arms
   if (v.dockedTo && !isActive) return;
   const body = sim.system[v.soi];
   if (v.pending) {
@@ -703,7 +393,7 @@ function integrateVessel(sim, v, dt, isActive) {
   if (v.hook && !v.hook.released) {
     const spinIn = isActive ? sim.input.throttle : 0;
     const extend = isActive ? sim.input.stickY : 0;
-    v.hook.spin += spinIn * 0.55 * dt;
+    v.hook.spin += spinIn * 0.004 * dt;
     v.hook.spin *= Math.exp(-0.02 * dt);
     v.hook.length = clamp(v.hook.length + extend * 12000 * dt, 3000, 90000);
     v.hook.angle += v.hook.spin * dt;
@@ -716,18 +406,33 @@ function integrateVessel(sim, v, dt, isActive) {
   }
 
   const props = massProps(v);
+  if (v._ccx != null && (props.cx !== v._ccx || props.cy !== v._ccy) && !v.landed && !v.caught) {
+    const sh = localToWorld(props.cx - v._ccx, props.cy - v._ccy, v.angle);
+    v.x += sh.x;
+    v.y += sh.y;
+  }
+  v._ccx = props.cx;
+  v._ccy = props.cy;
+  {
+    const altNow = Math.hypot(v.x, v.y) - body.radius;
+    if (!(v.maxAlt >= altNow)) v.maxAlt = altNow;
+    if (v.alt0 == null) v.alt0 = altNow;
+    if (altNow - v.alt0 > 80) v.flew = true;
+  }
   const r = Math.hypot(v.x, v.y) || 1;
   const alt = r - body.radius;
   const atm = atmosphere(body, alt);
   const radial = Math.atan2(v.y, v.x);
   let stick = 0;
   let throttleCmd = v.throttle || 0;
-  if (isActive && !v.landed) {
-    stick = sim.input.stickX || 0;
-    throttleCmd = sim.input.throttle || 0;
-    if (Math.abs(stick) > 0.14 && sim.input.sas === 'hold') v.holdAngle = null;
-    else if (sim.input.sas === 'hold' && v.holdAngle == null) v.holdAngle = v.angle;
-    const aim = desiredAngle(sim, v);
+  // The flown craft listens to the player; a recovering booster listens to its own flight computer.
+  const inp = isActive ? sim.input : v.autoInput;
+  if (inp && !v.landed) {
+    stick = inp.stickX || 0;
+    throttleCmd = inp.throttle || 0;
+    if (Math.abs(stick) > 0.14 && inp.sas === 'hold') v.holdAngle = null;
+    else if (inp.sas === 'hold' && v.holdAngle == null) v.holdAngle = v.angle;
+    const aim = desiredAngle(sim, v, inp);
     if (aim != null && Math.abs(stick) < 0.12) {
       const err = wrapPi(aim - v.angle);
       stick = clamp(err * 2.4 - v.angVel * 0.85, -1, 1);
@@ -746,8 +451,11 @@ function integrateVessel(sim, v, dt, isActive) {
   let torque = 0;
 
   // Engines.
-  const wantNovaVac = v.profile === 'nova' && atm.frac < 0.05;
-  for (const { p, d } of engineList(v)) {
+  const wantNovaVac = v.profile === 'nova' && atm.frac < 0.012;
+  for (const q of v.parts) q.thrNow = 0;
+  v.stickNow = stick;
+  if (v.ignDelay > 0) v.ignDelay -= dt;
+  for (const { p, d } of (v.ignDelay > 0 ? [] : engineList(v))) {
     if (v.profile === 'nova') {
       if (p.defId === 'engine-spike' && wantNovaVac) continue;
       if (p.defId === 'engine-nuclear' && !wantNovaVac) continue;
@@ -771,13 +479,21 @@ function integrateVessel(sim, v, dt, isActive) {
     if (thrust <= 0) continue;
     if (d.needsPower) v.power = Math.max(0, v.power - d.needsPower * dt);
     const gimbalMax = (d.gimbal || 0) * Math.PI / 180;
-    // Engine sits below the center of mass, so the gimbal sign is opposite the stick.
-    const gimbal = clamp(-stick * gimbalMax + v.angVel * 0.35, -gimbalMax, gimbalMax);
-    const dirA = v.angle + gimbal;
-    const dir = noseDir(dirA);
-    const lx = p.ox - props.cx;
+    // Side-mounted torches on the spaceplane are canted so their thrust runs through the centre of mass.
+    const throughCom = v.profile === 'nova' && d.shape === 'nuclear';
+    const lx = throughCom ? 0 : p.ox - props.cx;
     const ly = p.oy - props.cy;
     const w = localToWorld(lx, ly, v.angle);
+    // Which way this nozzle must swing to turn the craft the way the stick asks (engines above the
+    // centre of mass swing the opposite way to engines below it).
+    const n0 = noseDir(v.angle - 0.01); const n1 = noseDir(v.angle + 0.01);
+    const dT = (w.x * n1.y - w.y * n1.x) - (w.x * n0.y - w.y * n0.x);
+    const gs = Math.abs(dT) < 1e-6 ? -1 : Math.sign(dT);
+    const gimbal = clamp(gs * (stick * gimbalMax - v.angVel * 0.35), -gimbalMax, gimbalMax);
+    p.thrNow = throttle * (d.fuelType ? frac : 1);
+    p.gimNow = gimbal;
+    const dirA = v.angle + gimbal;
+    const dir = noseDir(dirA);
     fx += dir.x * thrust;
     fy += dir.y * thrust;
     torque += w.x * dir.y * thrust - w.y * dir.x * thrust;
@@ -840,8 +556,8 @@ function integrateVessel(sim, v, dt, isActive) {
   }
 
   // RCS and wheels.
-  if (sim.input.rcs || !isActive) {
-    const use = isActive ? stick : 0;
+  if ((inp ? inp.rcs : false) || !isActive) {
+    const use = inp ? stick : 0;
     torque += use * (auth + rcs * 14);
     if (isActive && sim.input.translate && Math.abs(sim.input.stickX) > 0.05) {
       const rd = rightDir(v.angle);
@@ -958,7 +674,7 @@ function collide(sim, v, body, props) {
       const tang = pad ? wrapPi(ang - pad.angle) * body.radius : 0;
       const fuelCap = v.parts.reduce((a, p) => a + (p.fuelMax || 0), 0);
       const fuel = v.parts.reduce((a, p) => a + (p.fuel || 0), 0);
-      sim.log.landings.push({
+      if (v.flew) sim.log.landings.push({
         body: body.id,
         speed: Math.abs(vn),
         upright,
@@ -969,14 +685,18 @@ function collide(sim, v, body, props) {
         profile: v.profile,
         name: v.name,
       });
-      sim.fx.push({ type: 'land', x: v.x, y: v.y, soi: v.soi, kind });
-      note(sim, kind === 'barge' ? 'Deck' : kind === 'pad' ? 'Pad' : `Landed on ${body.name}`);
+      if (v.flew) {
+        sim.fx.push({ type: 'land', x: v.x, y: v.y, soi: v.soi, kind, r: groundR });
+        note(sim, kind === 'barge' ? 'Landed on the Iron Deck' : kind === 'pad' ? 'Landed at the zone' : `Landed on ${body.name}`);
+      }
     }
   }
 }
 
 function checkCatch(sim, v, body) {
   if (v.exploded || v.landed || v.caught) return;
+  // Only a booster that has actually flown and is coming back down can be caught.
+  if (!(v.maxAlt > 3000)) return;
   const fins = v.parts.some((p) => !p.gone && getPart(p.defId).catchFin);
   if (!fins) return;
   for (const tower of platforms(sim)) {
@@ -988,7 +708,8 @@ function checkCatch(sim, v, body) {
     const upright = Math.abs(wrapPi(v.angle - ang));
     const speed = Math.hypot(v.vx, v.vy);
     const target = tower.catchAlt;
-    if (!sim.realistic && Math.abs(tang) < 8 && Math.abs(alt - target) < 10 && speed < 5) {
+    // The catch arms swing to meet a booster that holds close enough (they reach about 20 m either side).
+    if (!sim.realistic && Math.abs(tang) < 20 && Math.abs(alt - target) < 14 && speed < 8) {
       v.vx += (Math.cos(tower.angle) * (body.radius + target) - v.x) * 0.8 * 0.016;
       v.vy += (Math.sin(tower.angle) * (body.radius + target) - v.y) * 0.8 * 0.016;
     }
@@ -1067,7 +788,7 @@ export function step(sim, dt) {
     const h = 1 / 120;
     let left = total;
     let n = 0;
-    while (left > 1e-6 && n < 10) {
+    while (left > 1e-6 && n < 60) {
       const d = Math.min(h, left);
       sim.t += d;
       applyNode(sim);

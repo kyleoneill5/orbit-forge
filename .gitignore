@@ -9,3 +9,5 @@ ios/App/DerivedData
 *.log
 playwright-report
 test-results
+
+playtest-shots/
