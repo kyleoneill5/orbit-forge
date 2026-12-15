@@ -465,7 +465,9 @@ async function sectionStaging(browser, device) {
   await sleep(250);
   await p.shot('staging-separation');
   const gap = await p.page.evaluate(() => { const s = window.__OF.state.sim; const a = s.vessels[s.active]; const b = s.vessels[s.vessels.length - 1]; return Math.hypot(a.x - b.x, a.y - b.y); });
-  await sleep(1600);
+  // Wait on simulated time, not wall time: headless frame rates vary a lot under load.
+  const tSep = await p.page.evaluate(() => window.__OF.state.sim.t);
+  await p.waitFor((t0) => window.__OF.state.sim.t > t0 + 3.5, tSep, 30000);
   const gap2 = await p.page.evaluate(() => { const s = window.__OF.state.sim; const a = s.vessels[s.active]; const b = s.vessels[s.vessels.length - 1]; return Math.hypot(a.x - b.x, a.y - b.y); });
   const f2 = await p.fs();
   check(device, 'staging', 'spent stage falls away (gap grows)', gap2 > gap + 3, gap.toFixed(1) + ' m -> ' + gap2.toFixed(1) + ' m');
