@@ -378,11 +378,7 @@ export function stackBuilder(name) {
     return attach(build, defId, parent.uid, nodeId, cn.id, { stage, depth });
   }
   function sides(parent, defId, stage = 0) {
-    const a = onto(parent, defId, 'right', stage, 0);
-    const b = onto(parent, defId, 'left', stage, 0);
-    const c = onto(parent, defId, 'right', stage, 1);
-    const d = onto(parent, defId, 'left', stage, -1);
-    return [a, b, c, d];
+    return [onto(parent, defId, 'right', stage, 0), onto(parent, defId, 'left', stage, 0)];
   }
   function pair(parent, defId, stage = 0, nodeA = 'right', nodeB = 'left') {
     return [onto(parent, defId, nodeA, stage, 0), onto(parent, defId, nodeB, stage, 0)];

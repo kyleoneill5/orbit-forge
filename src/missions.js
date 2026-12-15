@@ -84,6 +84,48 @@ export const MISSIONS = [
     requires: 'm-moon',
     check: (sim) => sim.log.landings.some((l) => l.body === 'mars' && l.speed < 6),
   },
+  {
+    id: 'm-heat',
+    name: 'Fire Wall',
+    detail: 'Survive a hot re-entry and land on Earth.',
+    requires: 'm-mars',
+    check: (sim) => sim.log.maxQ > 20000 && sim.log.landings.some((l) => l.body === 'earth'),
+  },
+  {
+    id: 'm-venus',
+    name: 'Amber Veil',
+    detail: 'Enter the sphere of Venus.',
+    requires: 'm-heat',
+    check: (sim) => sim.log.visited.includes('venus'),
+  },
+  {
+    id: 'm-mercury',
+    name: 'Cinder Pass',
+    detail: 'Enter the sphere of Mercury.',
+    requires: 'm-venus',
+    check: (sim) => sim.log.visited.includes('mercury'),
+  },
+  {
+    id: 'm-jupiter',
+    name: 'Banded Giant',
+    detail: 'Enter the sphere of Jupiter.',
+    requires: 'm-mercury',
+    check: (sim) => sim.log.visited.includes('jupiter'),
+  },
+  {
+    id: 'm-titan',
+    name: 'Orange Moon',
+    detail: 'Reach Titan.',
+    requires: 'm-jupiter',
+    check: (sim) => sim.log.visited.includes('titan'),
+  },
+  {
+    id: 'm-return',
+    name: 'Long Way Home',
+    detail: 'After Titan, land on Earth again.',
+    requires: 'm-titan',
+    check: (sim) => sim.log.visited.includes('titan') && sim.log.landings.some((l) => l.body === 'earth' && l.speed < 8),
+  },
 ];
 
 export const CONTRACTS = [
@@ -91,6 +133,10 @@ export const CONTRACTS = [
   { id: 'c-pad', name: 'Pad recovery', detail: 'Land a stage on the zone.', pay: 30000, check: (s) => s.log.landings.some((l) => l.kind === 'pad') },
   { id: 'c-moon', name: 'Moon sample', detail: 'Land on the Moon.', pay: 80000, check: (s) => s.log.landings.some((l) => l.body === 'moon') },
   { id: 'c-dock', name: 'Resupply', detail: 'Dock with another ship.', pay: 40000, check: (s) => s.log.docked },
+  { id: 'c-venus', name: 'Cloud survey', detail: 'Enter Venus.', pay: 90000, check: (s) => s.log.visited.includes('venus') },
+  { id: 'c-mars', name: 'Red sample', detail: 'Land on Mars.', pay: 120000, check: (s) => s.log.landings.some((l) => l.body === 'mars') },
+  { id: 'c-catch', name: 'Tower trial', detail: 'Catch a booster.', pay: 50000, check: (s) => (s.log.catches || []).length > 0 },
+  { id: 'c-escape', name: 'Leave home', detail: 'Escape Earth.', pay: 60000, check: (s) => s.log.escaped },
 ];
 
 export function missionAvailable(m, save) {

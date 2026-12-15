@@ -4,6 +4,7 @@ import { localToWorld } from './sim.js';
 import { atmosphere } from './physics.js';
 import { worldPlatforms } from './sim.js';
 import { sampleHeight } from './terrain.js';
+import { makePlanetAtlas } from './planettex.js';
 
 const VERT_FS = `#version 300 es
 void main() {
@@ -20,6 +21,8 @@ uniform float uZoom;
 uniform float uTime;
 uniform float uAlt;
 uniform float uOct;
+uniform sampler2D uAtlas;
+uniform float uHasTex;
 uniform int uMode;
 uniform int uCount;
 uniform vec4 uBody[8];
@@ -59,18 +62,18 @@ void main() {
   float glow = 0.0;
 
   if (uMode == 1) {
-    float bay = 0.012 + 0.01 * noise(w * 0.02);
-    col = vec3(bay);
-    if (w.y < 2.0) {
-      float concrete = noise(w * 0.08);
-      col = vec3(0.09, 0.09, 0.095) * (0.75 + 0.35 * concrete);
-      col += vec3(0.04, 0.045, 0.05) * exp(-abs(w.x) * 0.01);
-    }
-    float lamp = exp(-pow(w.x * 0.03, 2.0)) * smoothstep(-2.0, 30.0, w.y) * exp(-w.y * 0.004);
-    col += vec3(1.0, 0.93, 0.82) * lamp * 0.22;
-    float seam = smoothstep(0.04, 0.0, abs(fract(w.x * 0.15) - 0.5) - 0.48);
-    if (w.y < 2.0) col *= 1.0 - seam * 0.25;
-    frag = vec4(col, 1.0);
+    float ny = w.y;
+    vec3 wall = mix(vec3(0.11, 0.12, 0.15), vec3(0.22, 0.23, 0.27), smoothstep(30.0, -20.0, ny));
+    wall += vec3(0.02, 0.02, 0.025) * noise(w * 0.05);
+    float lamp = exp(-pow(w.x * 0.035, 2.0)) * exp(-abs(ny) * 0.012);
+    wall += vec3(0.34, 0.32, 0.28) * lamp;
+    float floorMask = smoothstep(uAlt + 10.0, uAlt, ny);
+    float grit = noise(w * vec2(0.55, 0.2));
+    float seam = smoothstep(0.06, 0.0, abs(fract(w.x * 0.22) - 0.5) - 0.46);
+    vec3 floor = vec3(0.34, 0.35, 0.37) * (0.82 + 0.28 * grit);
+    floor *= 1.0 - seam * 0.3;
+    wall = mix(wall, floor, floorMask);
+    frag = vec4(wall, 1.0);
     return;
   }
 
@@ -82,8 +85,12 @@ void main() {
     return;
   }
 
-  float star = step(0.997, hash(floor(gl_FragCoord.xy / 2.0) + floor(uCam / 50000.0)));
-  vec3 sky = vec3(star * 0.85);
+  vec2 sp = floor(gl_FragCoord.xy);
+  float star = step(0.985, hash(sp));
+  float bright = step(0.997, hash(sp + 19.0));
+  float band = exp(-pow((gl_FragCoord.x / uRes.x) * 0.35 + gl_FragCoord.y / uRes.y - 0.82, 2.0) * 80.0);
+  vec3 sky = vec3(0.9, 0.93, 1.0) * star * (0.25 + bright * 1.6);
+  sky += vec3(0.22, 0.28, 0.48) * band * 0.22;
 
   float covered = 0.0;
   for (int i = 0; i < 8; i++) {
@@ -143,13 +150,47 @@ void main() {
       albedo = mix(vec3(0.35, 0.32, 0.3), vec3(0.62, 0.58, 0.52), n);
     }
 
+    float useTex = 0.0;
+    if (uHasTex > 0.5 && inside > 0.0 && uAlt >= 12000.0 && kind < 6.5) {
+      float z = sqrt(inside);
+      float lat = asin(clamp(p.y, -1.0, 1.0));
+      float lonS = atan(p.x, max(z, 0.001)) + uExtra[i].x;
+      float uu = fract(lonS * 0.159154943 + 0.5);
+      float vv = clamp(lat * 0.318309886 + 0.5, 0.0, 0.999);
+      float row = kind < 0.5 ? 0.0 : min(kind + 1.0, 7.0);
+      albedo = texture(uAtlas, vec2(uu, 1.0 - (row + vv) / 8.0)).rgb;
+      if (kind < 0.5) {
+        vec3 cl = texture(uAtlas, vec2(fract(uu + 0.37), 1.0 - (1.0 + vv) / 8.0)).rgb;
+        float cm = smoothstep(0.22, 0.55, cl.r);
+        albedo = mix(albedo, vec3(0.95, 0.96, 0.98), cm);
+        ocean = smoothstep(0.02, 0.14, albedo.b - max(albedo.r, albedo.g));
+      } else {
+        ocean = 0.0;
+        clouds = 0.0;
+      }
+      useTex = 1.0;
+    }
+
     if (inside > 0.0 && uAlt < 12000.0 && kind < 6.5) {
       float depth = R - dist;
-      vec3 soil = kind < 0.5 ? vec3(0.03, 0.11, 0.22) : albedo * 0.4;
-      float wave = 0.5 + 0.5 * sin(lon * 900.0 + face * 40.0);
-      soil += vec3(0.03, 0.05, 0.06) * wave * step(kind, 0.5);
-      float haze = exp(-depth / 8.0);
-      vec3 lit = mix(soil, vec3(0.28, 0.42, 0.55), clamp(haze, 0.0, 0.45));
+      vec3 soil = kind < 0.5 ? vec3(0.015, 0.07, 0.14) : albedo * 0.38;
+      float haze = exp(-depth / 40.0);
+      vec3 lit = mix(soil, vec3(0.42, 0.55, 0.7), clamp(haze, 0.0, 0.38));
+      col = lit;
+      covered = 1.0;
+    } else if (inside > 0.0 && useTex > 0.5) {
+      float diff = clamp(ndl * 0.82 + 0.22, 0.1, 1.0);
+      vec3 lit = albedo * (0.08 + diff);
+      if (kind < 0.5) {
+        vec3 Hh = normalize(sun + vec3(0.0, 0.15, 1.0));
+        float spec = pow(max(dot(N, Hh), 0.0), 48.0);
+        lit += vec3(0.7, 0.85, 1.0) * spec * max(ndl, 0.0) * ocean * 0.35;
+        float night = smoothstep(-0.15, -0.55, ndl) * (1.0 - ocean);
+        float city = step(0.93, hash(floor(vec2(lon * 120.0, face * 80.0))));
+        lit += vec3(1.0, 0.78, 0.42) * city * night * 0.7;
+      }
+      float fres = pow(1.0 - face, 2.6);
+      lit += vec3(0.45, 0.68, 1.0) * fres * 0.22;
       col = lit;
       covered = 1.0;
     } else if (inside > 0.0) {
@@ -181,11 +222,12 @@ void main() {
       covered = 1.0;
       glow = max(glow, fres);
     } else {
-      float h = (dist - R) / 8.0;
-      if (h < 2.4) {
-        float g = exp(-h * 1.6);
-        vec3 rim = mix(vec3(0.35, 0.55, 0.9), vec3(0.95, 0.5, 0.22), smoothstep(0.2, 0.9, 1.0 - max(dot(normalize(d), sun.xy), 0.0)));
-        col += rim * g * 0.4;
+      float limbM = uAlt > 18000.0 ? max(R * 0.055, 30.0) : 20.0;
+      float h = (dist - R) / limbM;
+      if (h > 0.0 && h < 1.7) {
+        float g = pow(clamp(1.0 - h / 1.7, 0.0, 1.0), 1.35);
+        vec3 rim = uAlt > 18000.0 ? vec3(0.42, 0.7, 1.0) : vec3(0.62, 0.74, 0.88);
+        col += rim * g * (uAlt > 18000.0 ? 1.05 : 0.22);
       }
     }
   }
@@ -194,14 +236,12 @@ void main() {
     vec3 horiz = vec3(0.62, 0.74, 0.84);
     vec3 zen = vec3(0.05, 0.16, 0.38);
     float elev = 0.4;
-    if (uCount > 0) {
-      vec2 up = normalize(uCam - uBody[0].xy);
-      vec2 dir = w - uCam;
-      elev = dot(normalize(dir), up);
-    }
-    vec3 grad = mix(horiz, zen, smoothstep(-0.05, 0.55, elev));
-    grad = mix(grad, vec3(0.0), smoothstep(20000.0, 90000.0, uAlt));
-    col += grad + sky * smoothstep(0.2, 0.85, elev) * (1.0 - smoothstep(8000.0, 40000.0, uAlt));
+    elev = gl_FragCoord.y / uRes.y;
+    vec3 grad = mix(horiz, zen, smoothstep(0.05, 0.62, elev));
+    float space = smoothstep(25000.0, 70000.0, uAlt);
+    grad = mix(grad, vec3(0.0), space);
+    col += grad;
+    col += sky * mix(smoothstep(0.25, 0.9, elev) * (1.0 - smoothstep(6000.0, 30000.0, uAlt)), 1.0, space);
   }
   frag = vec4(col, 1.0);
 }`;
@@ -225,32 +265,54 @@ in vec2 vUv;
 in vec3 vCol;
 in vec3 vPack;
 out vec4 frag;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p){
+  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+  return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), u.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), u.x), u.y);
+}
 void main() {
-  float x = vUv.x * 2.0 - 1.0;
-  float z = sqrt(max(0.0, 1.0 - x * x));
-  vec3 N = normalize(vec3(x, 0.15, z));
-  vec3 sun = normalize(vec3(0.35, 0.55, 0.75));
-  float diff = max(dot(N, sun), 0.0);
-  float spec = pow(max(dot(reflect(-sun, N), vec3(0.0, 0.2, 1.0)), 0.0), mix(48.0, 8.0, vPack.x));
-  if (vPack.x > 0.75) {
-    float d = length(vUv - 0.5);
-    float a = smoothstep(0.5, 0.05, d) * vPack.z;
-    frag = vec4(vCol * a, a);
+  if (vPack.x > 0.48 && vPack.x < 0.62) {
+    float n = noise(vUv * vec2(22.0, 9.0));
+    float seam = smoothstep(0.035, 0.0, abs(fract(vUv.x * 5.0) - 0.5) - 0.47);
+    float joint = smoothstep(0.02, 0.0, abs(fract(vUv.y * 3.0) - 0.5) - 0.48);
+    vec3 conc = vCol * (0.72 + 0.4 * n);
+    conc *= 1.0 - seam * 0.28 - joint * 0.18;
+    frag = vec4(conc * (0.62 + 0.38 * vUv.y), 1.0);
     return;
   }
-  float ao = smoothstep(0.0, 0.12, min(vUv.x, 1.0 - vUv.x));
-  float seam = smoothstep(0.035, 0.0, abs(fract(vUv.y * 7.0) - 0.5) - 0.47);
-  float rivet = smoothstep(0.04, 0.0, length(fract(vUv * vec2(10.0, 18.0)) - 0.5) - 0.42);
-  vec3 albedo = vCol * (0.82 + 0.18 * ao);
-  albedo *= 1.0 - seam * 0.35 - rivet * 0.12;
-  vec3 soot = vec3(0.05, 0.04, 0.035);
-  float sc = vPack.z * smoothstep(0.85, 0.15, vUv.y);
-  albedo = mix(albedo, soot, sc);
-  vec3 lit = albedo * (0.08 + diff * 0.92) + vec3(1.0, 0.96, 0.9) * spec * (1.0 - vPack.x) * 0.55;
-  lit += albedo * vPack.y * 3.5;
-  float emit = vPack.y;
+  if (vPack.x > 0.93) {
+    vec2 uv = vUv - 0.5;
+    float d = length(uv);
+    float n = noise(vUv * vec2(5.0, 4.0) + vPack.y * 17.0);
+    float n2 = noise(vUv * vec2(11.0, 9.0) - vPack.y * 9.0);
+    float puff = smoothstep(0.58, 0.0, d + (0.5 - n) * 0.32);
+    float alpha = puff * vPack.z * (0.45 + 0.55 * n2);
+    vec3 warm = vCol * mix(0.42, 1.0, smoothstep(0.05, 0.72, vUv.y));
+    frag = vec4(warm, alpha);
+    return;
+  }
+  float x = vUv.x * 2.0 - 1.0;
+  float z = sqrt(max(0.0, 1.0 - x * x));
+  vec3 N = normalize(vec3(x * 0.96, 0.08, z));
+  vec3 sun = normalize(vec3(0.45, 0.62, 0.64));
+  float diff = max(dot(N, sun), 0.0);
+  float wrap = pow(clamp(0.5 + 0.5 * dot(N, sun), 0.0, 1.0), 1.3);
+  vec3 V = vec3(0.0, 0.15, 1.0);
+  vec3 H = normalize(sun + V);
+  float spec = pow(max(dot(N, H), 0.0), mix(36.0, 10.0, vPack.x));
+  float edge = smoothstep(0.0, 0.22, z);
+  float joint = smoothstep(0.07, 0.0, vUv.y) + smoothstep(0.93, 1.0, vUv.y) * 0.65;
+  float seam = smoothstep(0.018, 0.0, abs(vUv.y - 0.62) - 0.004);
+  float seam2 = smoothstep(0.012, 0.0, abs(vUv.y - 0.28) - 0.003);
+  vec3 albedo = vCol;
+  albedo *= 0.45 + 0.55 * edge;
+  albedo = mix(albedo * 0.28, albedo, 1.0 - joint);
+  albedo *= 1.0 - seam * 0.45 - seam2 * 0.28;
+  vec3 soot = vec3(0.04, 0.035, 0.03);
+  albedo = mix(albedo, soot, vPack.z * smoothstep(0.8, 0.1, vUv.y));
+  vec3 lit = albedo * (0.07 + wrap * 0.95) + vec3(1.0, 0.97, 0.92) * spec * (1.0 - vPack.x) * 0.7;
+  lit += vec3(1.0, 0.55, 0.18) * vPack.y * albedo;
   frag = vec4(lit, 1.0);
-  if (emit > 0.5) frag.rgb += vCol * emit;
 }`;
 
 const PLUME_FS = `#version 300 es
@@ -266,32 +328,25 @@ float noise(vec2 p){
   return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), u.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), u.x), u.y);
 }
 void main() {
-  float kind = vPack.x;
   float atm = vPack.y;
   float thr = vPack.z;
   float y = vUv.y;
-  float widen = mix(0.22, 0.95, pow(y, 0.65) * (0.35 + 0.65 * (1.0 - atm)));
-  float x = (vUv.x - 0.5) / max(widen, 0.05);
-  float n = noise(vec2(vUv.x * 6.0, y * 4.0 - uTime * (3.0 + thr * 6.0)));
-  float body = smoothstep(1.05, 0.15, abs(x) + (1.0 - n) * 0.18 * y);
-  float core = smoothstep(0.55, 0.0, abs(x)) * smoothstep(1.0, 0.05, y);
-  float diamonds = 0.0;
-  if (atm > 0.25 && y < 0.38) {
-    float bands = sin(y * mix(28.0, 14.0, atm) * 6.28318);
-    diamonds = pow(max(bands, 0.0), 12.0) * smoothstep(0.28, 0.0, abs(x)) * atm;
-  }
-  vec3 ker = mix(vec3(0.85, 0.22, 0.02), vec3(1.0, 0.72, 0.25), core);
-  vec3 meth = mix(vec3(0.15, 0.25, 0.85), vec3(0.85, 0.95, 1.0), core);
-  vec3 pale = mix(vec3(0.55, 0.45, 0.85), vec3(1.0), core);
-  vec3 hot = kind > 4.5 ? pale : kind > 0.5 && kind < 1.5 ? meth : kind > 3.5 ? vec3(0.5, 1.0, 0.7) : ker;
-  if (kind > 2.5 && kind < 3.5) hot = mix(vec3(0.45, 0.15, 0.02), vec3(1.0, 0.7, 0.2), core);
-  vec3 rgb = hot * (0.45 + 1.4 * core);
-  rgb += vec3(1.0, 0.97, 0.85) * diamonds * 1.6;
-  rgb *= thr;
-  float alpha = body * smoothstep(1.0, 0.2, y) * (0.35 + 0.65 * thr);
-  alpha *= mix(0.95, 0.45, 1.0 - atm);
-  if (kind > 5.5) alpha *= 0.35;
-  frag = vec4(rgb, alpha);
+  float x = abs(vUv.x - 0.5) * 2.0;
+  float n = noise(vec2(vUv.x * 4.0, y * 7.0 - uTime * (6.0 + thr * 10.0)));
+  float n2 = noise(vec2(vUv.x * 9.0 + 3.0, y * 13.0 - uTime * 14.0));
+  float wobble = (n - 0.5) * 0.34 * smoothstep(0.02, 0.35, y);
+  float edge = smoothstep(1.08, 0.25, x + wobble);
+  float core = smoothstep(0.28, 0.0, x) * smoothstep(0.55, 0.0, y);
+  float fade = smoothstep(1.0, 0.0, y);
+  vec3 sheath = vCol * (0.85 + 0.3 * n2);
+  vec3 rgb = mix(sheath, vec3(2.2, 1.85, 1.35), core);
+  float bands = abs(fract(y * mix(7.0, 3.2, 1.0 - atm)) - 0.42);
+  float dia = smoothstep(0.1, 0.0, bands) * smoothstep(0.55, 0.08, x) * smoothstep(0.62, 0.04, y);
+  dia *= smoothstep(0.2, 0.5, atm);
+  rgb += vec3(2.0, 1.35, 0.55) * dia;
+  float alpha = edge * fade * (0.78 + 0.18 * atm) * max(thr, 0.25);
+  alpha *= 0.8 + 0.2 * n2;
+  frag = vec4(rgb * alpha, alpha);
 }`;
 
 const COMP_FS = `#version 300 es
@@ -306,11 +361,9 @@ out vec4 frag;
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   vec3 bloom = texture(uBloom, uv).rgb;
-  float haze = clamp(length(bloom) * 0.35, 0.0, 1.0);
-  vec2 wob = vec2(sin(uv.y * 90.0 + uTime * 8.0), cos(uv.x * 70.0 + uTime * 6.0)) * haze * 0.006;
-  vec3 scene = texture(uScene, uv + wob).rgb;
-  float vig = smoothstep(1.15, 0.25, length(uv - 0.5));
-  vec3 col = (scene + bloom * uBloomAmt) * mix(0.92, 1.0, vig);
+  vec3 scene = texture(uScene, uv).rgb;
+  float vig = smoothstep(1.2, 0.3, length(uv - 0.5));
+  vec3 col = (scene + bloom * uBloomAmt) * mix(0.94, 1.0, vig);
   frag = vec4(col, 1.0);
 }`;
 
@@ -349,7 +402,7 @@ out vec4 frag;
 void main() {
   vec3 c = texture(uTex, gl_FragCoord.xy / uRes).rgb;
   float l = max(c.r, max(c.g, c.b));
-  frag = vec4(c * smoothstep(0.97, 1.25, l), 1.0);
+  frag = vec4(c * smoothstep(0.72, 1.05, l), 1.0);
 }`;
 
 function compile(gl, type, src) {
@@ -477,6 +530,14 @@ export function createRenderer(canvas) {
   const blurProg = program(gl, COMP_VS, BLUR_FS);
   const thrProg = program(gl, COMP_VS, THR_FS);
 
+  const planetTex = tex();
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, makePlanetAtlas());
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+
   const spriteBuf = gl.createBuffer();
   const plumeBuf = gl.createBuffer();
   let spriteData = new Float32Array(65536);
@@ -485,7 +546,7 @@ export function createRenderer(canvas) {
   for (const p of PARTS) icons.set(p.id, paintIcon(p));
 
   const smoke = [];
-  const maxSmoke = 500;
+  const maxSmoke = 800;
   let scene = null;
   let ping = null;
   let pong = null;
@@ -584,8 +645,9 @@ export function createRenderer(canvas) {
     gl.vertexAttribPointer(2, 3, gl.FLOAT, false, stride, 16);
     gl.enableVertexAttribArray(3);
     gl.vertexAttribPointer(3, 3, gl.FLOAT, false, stride, 28);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(additive ? gl.SRC_ALPHA : gl.SRC_ALPHA, additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+  gl.enable(gl.BLEND);
+  if (additive === 'premul') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  else gl.blendFunc(gl.SRC_ALPHA, additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
     gl.drawArrays(gl.TRIANGLES, 0, count);
   }
 
@@ -595,20 +657,57 @@ export function createRenderer(canvas) {
     return [Math.cos(a) * r, Math.sin(a) * r];
   }
 
-  function spawnSmoke(x, y, vx, vy, life, size, white) {
+  function spawnSmoke(x, y, vx, vy, life, size, color, extra = null) {
     if (smoke.length > maxSmoke) smoke.shift();
-    smoke.push({ x, y, vx, vy, life, max: life, size, white });
+    const col = color === true || color == null ? [0.9, 0.86, 0.78] : color === false ? [0.42, 0.36, 0.3] : color;
+    smoke.push({
+      x, y, vx, vy, life, max: life, size, col,
+      fade: extra?.fade || null,
+      ux: extra?.ux || 0,
+      uy: extra?.uy || 0,
+      rise: extra?.rise || 0,
+      grow: extra?.grow ?? (1.4 + Math.random() * 2),
+      seed: Math.random(),
+    });
+  }
+
+  function burst(x, y, n, speed, life, size, col) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = speed * (0.25 + Math.random());
+      spawnSmoke(x, y, Math.cos(a) * sp, Math.sin(a) * sp, life * (0.6 + Math.random() * 0.6), size * (0.5 + Math.random()), col);
+    }
+  }
+
+  function consumeFx(sim) {
+    if (!sim?.fx) return;
+    for (const fx of sim.fx) {
+      if (fx._vis || fx.x == null) continue;
+      fx._vis = true;
+      if (fx.type === 'explosion') {
+        burst(fx.x, fx.y, fx.big ? 36 : 22, fx.big ? 28 : 16, 1.6, fx.big ? 8 : 4, [1, 0.42, 0.08]);
+        burst(fx.x, fx.y, fx.big ? 18 : 10, 10, 2.8, 7, [0.22, 0.2, 0.18]);
+      } else if (fx.type === 'land') {
+        burst(fx.x, fx.y, 16, 12, 1.8, 3.5, [0.62, 0.5, 0.34]);
+      } else if (fx.type === 'stage' || fx.type === 'sep' || fx.type === 'hot') {
+        burst(fx.x, fx.y, 8, 8, 0.6, 1.4, [1, 0.72, 0.3]);
+      }
+    }
   }
 
   function updateSmoke(dt) {
     for (let i = smoke.length - 1; i >= 0; i--) {
       const p = smoke[i];
       p.life -= dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vx *= 0.985;
-      p.vy *= 0.985;
-      p.size += dt * 2.5;
+      const age = 1 - Math.max(p.life, 0) / p.max;
+      p.x += p.vx * dt + (p.ux || 0) * (p.rise || 0) * age * dt;
+      p.y += p.vy * dt + (p.uy || 0) * (p.rise || 0) * age * dt;
+      p.vx *= 0.99;
+      p.vy *= 0.99;
+      p.size += dt * (p.grow || 2.5);
+      if (p.fade) {
+        p.draw = p.col.map((c, i) => c + (p.fade[i] - c) * age);
+      }
       if (p.life <= 0) smoke.splice(i, 1);
     }
   }
@@ -623,6 +722,7 @@ export function createRenderer(canvas) {
       resize(cssW, cssH, q);
     }
     updateSmoke(dt || 0.016);
+    if (state.screen === 'flight' || state.screen === 'map') consumeFx(state.sim);
     const mode = state.screen === 'builder' ? 1 : state.screen === 'map' ? 2 : 0;
     setupCamera(state, cssW, cssH);
     const bodies = collectBodies(state);
@@ -656,7 +756,7 @@ export function createRenderer(canvas) {
     gl.uniform1f(gl.getUniformLocation(worldProg, 'uTime'), state.t || 0);
     gl.uniform1f(gl.getUniformLocation(worldProg, 'uAlt'), cam.alt || 0);
     gl.uniform1f(gl.getUniformLocation(worldProg, 'uOct'), quality === 'low' ? 3 : 5);
-    gl.uniform1i(gl.getUniformLocation(worldProg, 'uMode'), mode === 1 ? 1 : mode === 2 ? 2 : 0);
+    gl.uniform1i(gl.getUniformLocation(worldProg, 'uMode'), mode === 1 ? 1 : 0);
     gl.uniform1i(gl.getUniformLocation(worldProg, 'uCount'), bodies.length);
     const bodyArr = new Float32Array(8 * 4);
     const extraArr = new Float32Array(8 * 4);
@@ -666,6 +766,10 @@ export function createRenderer(canvas) {
     });
     gl.uniform4fv(gl.getUniformLocation(worldProg, 'uBody'), bodyArr);
     gl.uniform4fv(gl.getUniformLocation(worldProg, 'uExtra'), extraArr);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, planetTex);
+    gl.uniform1i(gl.getUniformLocation(worldProg, 'uAtlas'), 0);
+    gl.uniform1f(gl.getUniformLocation(worldProg, 'uHasTex'), 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     drawBuffer(spriteProg, spriteBuf, spriteData, sc, false);
@@ -678,8 +782,8 @@ export function createRenderer(canvas) {
         toClip(p.x - s, p.y - s), toClip(p.x + s, p.y - s),
         toClip(p.x + s, p.y + s), toClip(p.x - s, p.y + s),
       ];
-      const gray = p.white ? 0.78 : 0.5;
-      sm = quad(tmp, sm, clip, [[0, 0], [1, 0], [1, 1], [0, 1]], [gray, gray, gray], [0.9, 0, a * 0.22]);
+      const col = p.draw || p.col || [0.8, 0.8, 0.8];
+      sm = quad(tmp, sm, clip, [[0, 0], [1, 0], [1, 1], [0, 1]], col, [0.97, p.seed || 0, a * 0.62]);
     }
     if (sm) {
       gl.enable(gl.BLEND);
@@ -689,7 +793,7 @@ export function createRenderer(canvas) {
     }
     gl.useProgram(plumeProg);
     gl.uniform1f(gl.getUniformLocation(plumeProg, 'uTime'), state.t || 0);
-    drawBuffer(plumeProg, plumeBuf, plumeData, pc, true);
+    drawBuffer(plumeProg, plumeBuf, plumeData, pc, 'premul');
 
     if (quality !== 'low') {
       blit(thrProg, scene.t, ping.f, bw, bh);
@@ -710,7 +814,7 @@ export function createRenderer(canvas) {
     gl.uniform1i(gl.getUniformLocation(compProg, 'uBloom'), 1);
     gl.uniform2f(gl.getUniformLocation(compProg, 'uRes'), rw, rh);
     gl.uniform1f(gl.getUniformLocation(compProg, 'uTime'), state.t || 0);
-    gl.uniform1f(gl.getUniformLocation(compProg, 'uBloomAmt'), quality === 'low' ? 0 : quality === 'medium' ? 0.12 : 0.16);
+    gl.uniform1f(gl.getUniformLocation(compProg, 'uBloomAmt'), quality === 'low' ? 0 : quality === 'medium' ? 0.2 : 0.28);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -727,6 +831,7 @@ export function createRenderer(canvas) {
   }
 
   function setupCamera(state, cssW, cssH) {
+    cam.craftBoost = 1;
     if (state.screen === 'builder' && state.build) {
       layout(state.build);
       let minY = Infinity; let maxY = -Infinity; let minX = Infinity; let maxX = -Infinity;
@@ -738,11 +843,14 @@ export function createRenderer(canvas) {
         maxX = Math.max(maxX, p.wx + d.w / 2);
       }
       const height = Math.max(10, maxY - minY);
-      cam.zoom = Math.min(cssH * 0.62 / height, cssW * 0.7 / Math.max(8, maxX - minX));
+      const marginTop = cssH * 0.14;
+      const marginBottom = cssH * 0.4;
+      const usable = Math.max(120, cssH - marginTop - marginBottom);
+      cam.zoom = Math.min(usable / height, cssW * 0.62 / Math.max(8, maxX - minX));
       cam.x = (minX + maxX) / 2;
-      cam.y = (minY + maxY) / 2;
+      cam.y = minY - (marginBottom - cssH * 0.5) / cam.zoom;
       cam.roll = 0;
-      cam.alt = 0;
+      cam.alt = minY - 1.2;
       cam.shiftY = 0;
       return;
     }
@@ -786,12 +894,28 @@ export function createRenderer(canvas) {
     const r = Math.hypot(v.x, v.y) || 1;
     const radial = Math.atan2(v.y, v.x);
     cam.alt = r - body.radius;
-    const view = cam.alt < 4000 ? 110 + cam.alt * 0.12 : 420 + cam.alt * 0.2;
-    const bias = view * 0.28;
-    cam.x = v.x - Math.cos(radial) * bias;
-    cam.y = v.y - Math.sin(radial) * bias;
+    cam.craftBoost = 1;
     cam.roll = Math.PI / 2 - radial;
-    cam.zoom = cssW / view;
+    if (cam.alt > 50000) {
+      const R = body.radius;
+      cam.zoom = (Math.min(cssW, cssH) * 0.9) / R;
+      const halfH = (cssH * 0.5) / cam.zoom;
+      const lift = halfH * 0.38;
+      cam.x = v.x - Math.cos(radial) * lift;
+      cam.y = v.y - Math.sin(radial) * lift;
+      const px = 72 * cam.zoom;
+      if (px < 120) cam.craftBoost = 120 / Math.max(px, 0.001);
+    } else {
+      const tight = state.tight && cam.alt < 12000;
+      const view = tight ? 46 + cam.alt * 0.02
+        : cam.alt < 800 ? 64 + cam.alt * 0.05
+        : cam.alt < 12000 ? 110 + cam.alt * 0.06
+        : 400 + cam.alt * 0.2;
+      const bias = view * 0.22;
+      cam.x = v.x - Math.cos(radial) * bias;
+      cam.y = v.y - Math.sin(radial) * bias;
+      cam.zoom = cssW / view;
+    }
     const fx = state.sim?.fx || [];
     if (fx.some((f) => f.type === 'explosion' || f.type === 'stage')) cam.shake = 6;
     else if ((state.sim.input.throttle || 0) > 0.8 && cam.alt < 400) cam.shake = Math.max(cam.shake || 0, 1.2);
@@ -846,12 +970,12 @@ export function createRenderer(canvas) {
     for (const pad of pads) {
       if (pad.body !== body.id) continue;
       const deck = pad.deck || 1;
-      const slab = (tang0, tang1, out0, out1, col) => {
+      const slab = (tang0, tang1, out0, out1, col, concrete = false) => {
         const p0 = surfPoint(body, pad.angle, out0, tang0);
         const p1 = surfPoint(body, pad.angle, out0, tang1);
         const p2 = surfPoint(body, pad.angle, out1, tang1);
         const p3 = surfPoint(body, pad.angle, out1, tang0);
-        emit('sprite', [p0, p1, p2, p3].map((p) => toClip(p[0], p[1])), [[0, 0], [1, 0], [1, 1], [0, 1]], col, [0.85, 0, 0]);
+        emit('sprite', [p0, p1, p2, p3].map((p) => toClip(p[0], p[1])), [[0, 0], [1, 0], [1, 1], [0, 1]], col, [concrete ? 0.55 : 0.32, 0, 0]);
       };
       if (pad.kind === 'barge') {
         slab(-26, 26, deck, deck + 4, [0.55, 0.2, 0.14]);
@@ -864,11 +988,22 @@ export function createRenderer(canvas) {
         slab(10, 26, 78, 82, [0.84, 0.86, 0.9]);
         slab(-18, 12, 78, 82, [0.84, 0.86, 0.9]);
       } else {
-        slab(-55, 55, 0, 3, [0.72, 0.73, 0.75]);
-        slab(-8, 8, 0, 1.2, [0.07, 0.06, 0.05]);
-        slab(18, 22, 0, 62, [0.58, 0.6, 0.64]);
-        slab(14, 26, 58, 62, [0.7, 0.72, 0.76]);
-        for (let y = 6; y < 56; y += 10) slab(16, 24, y, y + 0.8, [0.45, 0.47, 0.5]);
+        slab(-150, 150, -16, 0.3, [0.46, 0.47, 0.49], true);
+        slab(-88, 88, 0.3, 3.2, [0.72, 0.73, 0.75], true);
+        slab(-16, 16, 0.5, 1.3, [0.07, 0.05, 0.04], true);
+        const glow = (tang0, tang1) => {
+          const p0 = surfPoint(body, pad.angle, 0.3, tang0);
+          const p1 = surfPoint(body, pad.angle, 0.3, tang1);
+          const p2 = surfPoint(body, pad.angle, 2.4, tang1);
+          const p3 = surfPoint(body, pad.angle, 2.4, tang0);
+          emit('plume', [p0, p1, p2, p3].map((p) => toClip(p[0], p[1])), [[0, 0], [1, 0], [1, 1], [0, 1]], [1, 0.42, 0.06], [0, 1, 0.85]);
+        };
+        glow(-14, 14);
+        slab(-36, -31, 0, 86, [0.16, 0.18, 0.22]);
+        slab(-40, -27, 82, 86, [0.28, 0.3, 0.34]);
+        for (let y = 6; y < 82; y += 10) slab(-39, -28, y, y + 0.7, [0.22, 0.24, 0.28]);
+        slab(14, 17.5, 0, 58, [0.24, 0.26, 0.3]);
+        slab(12, 22, 54, 58, [0.32, 0.34, 0.38]);
       }
     }
   }
@@ -894,45 +1029,81 @@ export function createRenderer(canvas) {
     for (const p of v.parts) {
       if (p.gone) continue;
       const d = getPart(p.defId);
+      const boost = cam.craftBoost || 1;
+      const place = (wx, wy) => toClip(v.x + (wx - v.x) * boost, v.y + (wy - v.y) * boost);
       const hw = d.w / 2;
       const hh = d.h / 2;
-      const corners = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([lx, ly]) => {
+      const flare = d.engine ? 1.55 : 1;
+      const corners = [[-hw * flare, -hh], [hw * flare, -hh], [hw, hh], [-hw, hh]].map(([lx, ly]) => {
         const wpos = localToWorld(lx + (p.ox - cx), ly + (p.oy - cy), v.angle);
-        return toClip(v.x + wpos.x, v.y + wpos.y);
+        return place(v.x + wpos.x, v.y + wpos.y);
       });
       const col = metalColor(d);
-      const rough = d.engine ? 0.35 : d.shape === 'capsule' ? 0.25 : 0.18;
-      emit('sprite', corners, [[0, 0], [1, 0], [1, 1], [0, 1]], col, [rough, 0, (v.scorch || 0) * (d.engine ? 1 : 0.65)]);
+      const rough = d.engine ? 0.22 : d.shape === 'capsule' ? 0.18 : 0.12;
+      const glow = d.engine && throttle > 0.05 ? throttle * 0.55 : 0;
+      emit('sprite', corners, [[0, 0], [1, 0], [1, 1], [0, 1]], col, [rough, glow, (v.scorch || 0) * (d.engine ? 1 : 0.65)]);
       if (!d.engine || throttle < 0.02 || p.stage > v.activated) continue;
       const base = localToWorld(p.ox - cx, -hh + (p.oy - cy), v.angle);
       const bx = v.x + base.x;
       const by = v.y + base.y;
-      const thin = 0.35 + 0.65 * atm.frac;
-      const len = (22 + throttle * (d.plume === 'ion' ? 50 : 55)) * (0.75 + (1 - atm.frac) * 4.2);
-      const w0 = Math.max(0.45, d.w * 0.28) * (0.35 + 0.4 * throttle);
-      const w1 = w0 * (0.7 + (1 - atm.frac) * 6.5);
       const back = { x: -nose.x, y: -nose.y };
+      const vac = 1 - atm.frac;
+      const meth = d.plume === 'methalox';
+      const solid = d.plume === 'solid';
+      const ion = d.plume === 'ion';
+      const sheath = meth ? [0.42, 0.28, 1] : solid ? [1, 0.32, 0.05] : ion ? [0.55, 0.75, 1] : [1, 0.38, 0.04];
+      const len = (ion ? d.w * 14 : d.w * (7.5 + throttle * 5)) * (0.85 + vac * 3.4);
+      const w0 = d.w * (ion ? 0.2 : 1.02);
+      const w1 = d.w * (ion ? 0.35 : (1.15 + vac * 3.2));
       const a = [bx + side.x * w0, by + side.y * w0];
       const b = [bx - side.x * w0, by - side.y * w0];
       const c = [bx + back.x * len - side.x * w1, by + back.y * len - side.y * w1];
       const ept = [bx + back.x * len + side.x * w1, by + back.y * len + side.y * w1];
-      const kind = plumeId(d.plume);
-      emit('plume', [a, b, c, ept].map((pt) => toClip(pt[0], pt[1])), [[0, 0], [1, 0], [1, 1], [0, 1]], [1, 1, 1], [kind, atm.frac, throttle]);
-      if (alt < 500 && throttle > 0.2 && Math.random() < (quality === 'low' ? 0.15 : 0.45)) {
-        const radial = Math.atan2(v.y, v.x);
-        const upx = Math.cos(radial); const upy = Math.sin(radial);
-        const sx = -Math.sin(radial); const sy = Math.cos(radial);
-        const spread = (Math.random() - 0.5) * 2;
-        const ground = body.radius + 4;
-        spawnSmoke(
-          Math.cos(radial) * ground + sx * spread * 18,
-          Math.sin(radial) * ground + sy * spread * 18,
-          sx * spread * 14 + upx * (2 + Math.random() * 4),
-          sy * spread * 14 + upy * (2 + Math.random() * 4),
-          2.8 + Math.random() * 1.5,
-          4 + Math.random() * 5,
-          true,
-        );
+      emit('plume', [a, b, c, ept].map((pt) => place(pt[0], pt[1])), [[0, 0], [1, 0], [1, 1], [0, 1]], sheath, [plumeId(d.plume), atm.frac, throttle]);
+      const radial = Math.atan2(v.y, v.x);
+      const upx = Math.cos(radial);
+      const upy = Math.sin(radial);
+      const climb = v.vx * upx + v.vy * upy;
+      if (v === sim.vessels[sim.active] && throttle > 0.35) {
+        const sx = -Math.sin(radial);
+        const sy = Math.cos(radial);
+        const count = quality === 'low' ? 1 : 2;
+        if (alt < 400 && (climb > 1 || alt < 90)) {
+          const layers = [
+            { n: 5, col: [1, 0.48, 0.1], fade: [1, 0.62, 0.22], speed: 7, life: 1.1, size: 1.8, rise: 6 },
+            { n: 7, col: [0.95, 0.72, 0.38], fade: [0.78, 0.8, 0.82], speed: 14, life: 1.8, size: 3.4, rise: 8 },
+            { n: 6, col: [0.7, 0.73, 0.76], fade: [0.5, 0.53, 0.56], speed: 20, life: 2.6, size: 5.2, rise: 5 },
+          ];
+          for (const layer of layers) {
+            for (let k = 0; k < layer.n * count; k++) {
+              const spread = (Math.random() - 0.5) * 2;
+              const ground = body.radius + 1.2 + Math.random() * 2.5;
+              spawnSmoke(
+                Math.cos(radial) * ground + sx * spread * (8 + layer.size),
+                Math.sin(radial) * ground + sy * spread * (8 + layer.size),
+                sx * spread * layer.speed + upx * (Math.random() * 2),
+                sy * spread * layer.speed + upy * (Math.random() * 2),
+                layer.life * (0.75 + Math.random() * 0.4),
+                layer.size * (0.7 + Math.random() * 0.6),
+                layer.col,
+                { fade: layer.fade, ux: upx, uy: upy, rise: layer.rise, grow: 1.2 + Math.random() },
+              );
+            }
+          }
+        } else if (alt < 45) {
+          for (let k = 0; k < count; k++) {
+            const spread = (Math.random() - 0.5) * 1.4;
+            spawnSmoke(
+              bx + sx * spread * 8,
+              by + sy * spread * 8,
+              sx * spread * 10 - upx * Math.random() * 2,
+              sy * spread * 10 - upy * Math.random() * 2,
+              1.2 + Math.random(),
+              2.5 + Math.random() * 3,
+              [0.55, 0.44, 0.3],
+            );
+          }
+        }
       }
     }
     if ((v.heat || 0) > 120000 && atm.frac > 0.001) {
@@ -954,23 +1125,20 @@ export function createRenderer(canvas) {
 
   function drawBuild(build, sc) {
     layout(build);
-    for (const p of build.parts) {
+    const ordered = [...build.parts].sort((a, b) => Math.abs(b.wx) - Math.abs(a.wx));
+    for (const p of ordered) {
       const d = getPart(p.defId);
-      const x = p.wx; const y = p.wy;
-      const w = d.w; const h = d.h;
-      const pts = [
-        toClip(x - w / 2, y - h / 2), toClip(x + w / 2, y - h / 2),
-        toClip(x + w / 2, y + h / 2), toClip(x - w / 2, y + h / 2),
-      ];
-      sc = quad(spriteData, sc, pts, [[0, 0], [1, 0], [1, 1], [0, 1]], metalColor(d), [d.engine ? 0.32 : 0.16, d.engine ? 0.15 : 0, 0]);
-      // Soft reflection on the bay floor.
-      const ptsR = pts.map((pt, i) => {
-        const worldY = i < 2 ? y - h / 2 : y + h / 2;
-        const mirror = -Math.abs(worldY) - 2;
-        const worldX = i === 1 || i === 2 ? x + w / 2 : x - w / 2;
-        return toClip(worldX, mirror);
-      });
-      sc = quad(spriteData, sc, ptsR, [[0, 1], [1, 1], [1, 0], [0, 0]], metalColor(d).map((v) => v * 0.18), [0.9, 0, 0]);
+      const rot = p.wrot || 0;
+      const c = Math.cos(rot);
+      const s = Math.sin(rot);
+      const hw = d.w / 2;
+      const hh = d.h / 2;
+      const flare = d.engine ? 1.4 : 1;
+      const corners = [[-hw * flare, -hh], [hw * flare, -hh], [hw, hh], [-hw, hh]].map(([lx, ly]) => (
+        toClip(p.wx + lx * c - ly * s, p.wy + lx * s + ly * c)
+      ));
+      const rough = d.engine ? 0.2 : 0.12;
+      sc = quad(spriteData, sc, corners, [[0, 0], [1, 0], [1, 1], [0, 1]], metalColor(d), [rough, 0.08, 0]);
     }
     return sc;
   }
