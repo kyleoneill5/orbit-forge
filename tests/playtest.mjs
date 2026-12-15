@@ -592,8 +592,12 @@ async function flyToOrbit(p, device, id, area, opts = {}) {
         const m1 = await upperOf(p);
         check(device, area, id + ': upper stage keeps burning and speeding up while you fly the booster (autopilot off)', m1.active !== 0 && m1.thr > 0.3 && m1.lit > 0.3 && m1.spd > m0.spd + 5,
           'thr ' + m1.thr.toFixed(2) + ', engines ' + m1.lit.toFixed(2) + ', speed ' + m0.spd.toFixed(0) + ' -> ' + m1.spd.toFixed(0) + ' m/s');
-        await p.press('switch');
-        await p.frames(4);
+        // Cycle back to the upper stage (with side boosters there are several craft in the rotation).
+        for (let k = 0; k < 6; k++) {
+          await p.press('switch');
+          await p.frames(4);
+          if ((await upperOf(p)).active === 0) break;
+        }
         const m2 = await upperOf(p);
         check(device, area, id + ': switching back to the upper stage keeps its throttle and plume', m2.active === 0 && m2.thr > 0.3 && m2.lit > 0.3, 'thr ' + m2.thr.toFixed(2) + ', engines ' + m2.lit.toFixed(2));
         await p.press('auto');
