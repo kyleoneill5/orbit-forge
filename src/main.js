@@ -1,20 +1,17 @@
 import { makeBlueprint, BLUEPRINTS, blueprintUnlocked } from './rockets.js';
-import { analyze, layout } from './build.js';
-import { getPart, PARTS, partUnlocked, CATEGORIES } from './parts.js';
-import { createSim, launch, step, vehicleReadout, localToWorld } from './sim.js';
+import { analyze, openStackNodes, attachWithSymmetry, cloneBuild, removePart, autoStage } from './build.js';
+import { PARTS, partUnlocked, CATEGORIES } from './parts.js';
+import { createSim, launch, step, vehicleReadout, predictPath } from './sim.js';
 import { guideAscent } from './guidance.js';
 import { fmtMass, fmtDv, fmtDist, fmtSpeed } from './format.js';
-import { fbm } from './noise.js';
 import { loadSave, writeSave, applyOwner, SECRET_IDS, secretOpen } from './save.js';
-import { MISSIONS, missionAvailable } from './missions.js';
-import { sampleHeight } from './terrain.js';
+import { MISSIONS, missionAvailable, evaluateFlight } from './missions.js';
+import { PLANETS } from './solar.js';
+import { createRenderer } from './renderer.js';
 
 const canvas = document.getElementById('view');
 const ui = document.getElementById('ui');
-const ctx = canvas.getContext('2d');
-const stars = Array.from({ length: 180 }, () => ({
-  x: Math.random(), y: Math.random(), z: 0.3 + Math.random() * 0.7, r: Math.random() < 0.08 ? 1.6 : 0.7,
-}));
+const renderer = createRenderer(canvas);
 
 const state = {
   screen: 'title',
@@ -31,306 +28,26 @@ const state = {
 };
 
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   state.w = window.innerWidth;
   state.h = window.innerHeight;
-  canvas.width = Math.floor(state.w * dpr);
-  canvas.height = Math.floor(state.h * dpr);
-  canvas.style.width = `${state.w}px`;
-  canvas.style.height = `${state.h}px`;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  renderer.resize(state.w, state.h, state.save.settings.quality);
 }
 resize();
 window.addEventListener('resize', resize);
 
-function worldToScreen(x, y) {
-  return {
-    x: (x - state.cam.x) * state.cam.zoom + state.w / 2,
-    y: state.h / 2 - (y - state.cam.y) * state.cam.zoom,
-  };
+const paramsBoot = new URLSearchParams(location.search);
+if (paramsBoot.get('owner') === 'NEILL5') {
+  applyOwner(state.save);
+  writeSave(state.save);
+  history.replaceState({}, '', location.pathname);
 }
 
-function fillStars() {
-  ctx.fillStyle = '#070910';
-  ctx.fillRect(0, 0, state.w, state.h);
-  for (const s of stars) {
-    const px = (s.x * state.w + state.t * s.z * 4) % state.w;
-    const py = s.y * state.h;
-    ctx.globalAlpha = 0.35 + s.z * 0.65;
-    ctx.fillStyle = s.r > 1 ? '#fff6e8' : '#c9d7ee';
-    ctx.fillRect(px, py, s.r, s.r);
+function render(dt) {
+  if (state.screen === 'map' && state.sim) {
+    const pred = predictPath(state.sim, state.sim.vessels[state.sim.active], 8000, 140);
+    state._orbitPts = pred.pts;
   }
-  ctx.globalAlpha = 1;
-}
-
-function drawPlanet(body, rot = 0) {
-  const c = worldToScreen(0, 0);
-  const R = body.radius * state.cam.zoom;
-  if (R < 2) return;
-  const atm = R * 1.045;
-  const sky = ctx.createRadialGradient(c.x, c.y, R * 0.92, c.x, c.y, atm);
-  sky.addColorStop(0, 'rgba(120,190,255,0)');
-  sky.addColorStop(0.7, 'rgba(90,170,255,0.18)');
-  sky.addColorStop(1, 'rgba(90,170,255,0)');
-  ctx.fillStyle = sky;
-  ctx.beginPath();
-  ctx.arc(c.x, c.y, atm, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(c.x, c.y, R, 0, Math.PI * 2);
-  ctx.clip();
-  const g = ctx.createRadialGradient(c.x - R * 0.35, c.y - R * 0.35, R * 0.1, c.x, c.y, R);
-  g.addColorStop(0, '#2f6dbe');
-  g.addColorStop(0.55, '#1a4e86');
-  g.addColorStop(1, '#0c2038');
-  ctx.fillStyle = g;
-  ctx.fillRect(c.x - R, c.y - R, R * 2, R * 2);
-  // Continents along the visible disc, cheap and stable.
-  ctx.globalAlpha = 0.9;
-  for (let i = 0; i < 18; i++) {
-    const a = rot + i * 0.7;
-    const n = fbm(a * 1.7 + 2, 3);
-    if (n < 0.48) continue;
-    ctx.fillStyle = n > 0.62 ? '#2f8f4e' : '#246b3c';
-    ctx.beginPath();
-    ctx.ellipse(
-      c.x + Math.cos(a) * R * 0.55,
-      c.y + Math.sin(a * 0.8) * R * 0.35,
-      R * (0.08 + n * 0.12),
-      R * (0.05 + n * 0.08),
-      a,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-  }
-  ctx.globalAlpha = 0.35;
-  ctx.fillStyle = '#e8f4ff';
-  for (let i = 0; i < 7; i++) {
-    ctx.beginPath();
-    ctx.ellipse(c.x - R * 0.2 + i * 30, c.y - R * 0.15 + Math.sin(state.t + i) * 10, R * 0.18, R * 0.05, 0.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = 'rgba(180,220,255,0.35)';
-  ctx.lineWidth = Math.max(2, R * 0.01);
-  ctx.beginPath();
-  ctx.arc(c.x, c.y, R + 1, 0, Math.PI * 2);
-  ctx.stroke();
-}
-
-function partColor(def) {
-  if (def.shape?.includes('silver') || def.shape === 'tank-ship' || def.id?.includes('colossus')) return ['#d5dbe3', '#8b95a3'];
-  if (def.plume === 'methalox') return ['#dfe6ee', '#9aa6b4'];
-  if (def.category === 'Engines') return ['#d7dee6', '#5c6774'];
-  if (def.shape === 'fairing' || def.shape === 'cone' || def.shape === 'shipnose') return ['#f4f7fb', '#b7c0cc'];
-  if (def.shape === 'capsule' || def.shape === 'pod') return ['#d7fff4', '#1e7c86'];
-  if (def.shape === 'grid' || def.shape === 'grid-h') return ['#e8eef6', '#9aa4b2'];
-  if (def.shape === 'fin' || def.shape === 'leg') return ['#f0a07a', '#c45432'];
-  if (def.id === 'tank-booster' || def.id === 'tank-upper' || def.shape === 'tank-aether') return ['#f7f8fb', '#c5ced8'];
-  return ['#e4e9f0', '#9aa3b0'];
-}
-
-function drawBuildRocket(build, cx, cy, scale) {
-  layout(build);
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const p of build.parts) {
-    const d = getPart(p.defId);
-    minY = Math.min(minY, p.wy - d.h / 2);
-    maxY = Math.max(maxY, p.wy + d.h / 2);
-  }
-  const midY = (minY + maxY) / 2;
-  for (const p of [...build.parts].sort((a, b) => Math.abs(a.depth || 0) - Math.abs(b.depth || 0))) {
-    const d = getPart(p.defId);
-    const [hi, lo] = partColor(d);
-    const x = cx + (p.wx + (p.depth || 0) * 0.15) * scale;
-    const y = cy - (p.wy - midY) * scale;
-    const w = Math.max(4, d.w * scale);
-    const h = Math.max(4, d.h * scale);
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(-(p.wrot || 0));
-    const grd = ctx.createLinearGradient(-w / 2, 0, w / 2, 0);
-    grd.addColorStop(0, lo);
-    grd.addColorStop(0.42, '#ffffff');
-    grd.addColorStop(1, lo);
-    ctx.fillStyle = grd;
-    ctx.strokeStyle = 'rgba(20,24,32,0.35)';
-    ctx.lineWidth = 1;
-    roundRect(-w / 2, -h / 2, w, h, Math.min(6, w * 0.2));
-    ctx.fill();
-    ctx.stroke();
-    if (d.id === 'tank-booster' || d.id === 'tank-upper') {
-      ctx.fillStyle = '#1c2430';
-      ctx.fillRect(-w / 2, -h * 0.08, w, Math.max(2, h * 0.05));
-    }
-    if (d.engine) {
-      const n = d.bells > 6 ? 9 : d.bells || 1;
-      ctx.fillStyle = '#2c333c';
-      for (let i = 0; i < Math.min(n, 9); i++) {
-        const col = (i % 3) - 1;
-        const row = Math.floor(i / 3);
-        ctx.beginPath();
-        ctx.moveTo(col * w * 0.22 - 2, h / 2 - 2);
-        ctx.lineTo(col * w * 0.22 + 2, h / 2 - 2);
-        ctx.lineTo(col * w * 0.22 + 4, h / 2 + 6 + row);
-        ctx.lineTo(col * w * 0.22 - 4, h / 2 + 6 + row);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
-}
-
-function roundRect(x, y, w, h, r) {
-  ctx.beginPath();
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-}
-
-function drawVessel(v) {
-  let m = 0; let cx = 0; let cy = 0;
-  for (const p of v.parts) {
-    if (p.gone) continue;
-    const d = getPart(p.defId);
-    const pm = d.dry + (p.fuel || 0);
-    m += pm; cx += p.ox * pm; cy += p.oy * pm;
-  }
-  if (m <= 0) return;
-  cx /= m; cy /= m;
-  const throttle = state.sim.input.throttle || 0;
-  if (throttle > 0.05) {
-    for (const p of v.parts) {
-      const d = getPart(p.defId);
-      if (!d.engine || p.gone || p.stage > v.activated) continue;
-      const w = localToWorld(p.ox - cx, p.oy - cy - d.h / 2, v.angle);
-      const tip = worldToScreen(v.x + w.x, v.y + w.y);
-      const len = 18 + throttle * 70;
-      const grad = ctx.createLinearGradient(tip.x, tip.y, tip.x, tip.y + len);
-      grad.addColorStop(0, 'rgba(255,250,240,0.95)');
-      grad.addColorStop(0.35, 'rgba(255,150,50,0.8)');
-      grad.addColorStop(1, 'rgba(255,80,20,0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(tip.x - 6, tip.y);
-      ctx.lineTo(tip.x + 6, tip.y);
-      ctx.lineTo(tip.x + 16, tip.y + len);
-      ctx.lineTo(tip.x - 16, tip.y + len);
-      ctx.fill();
-    }
-  }
-  for (const p of v.parts) {
-    if (p.gone) continue;
-    const d = getPart(p.defId);
-    const wpos = localToWorld(p.ox - cx, p.oy - cy, v.angle);
-    const s = worldToScreen(v.x + wpos.x, v.y + wpos.y);
-    const pw = Math.max(3, d.w * state.cam.zoom);
-    const ph = Math.max(3, d.h * state.cam.zoom);
-    ctx.save();
-    ctx.translate(s.x, s.y);
-    ctx.rotate(-(v.angle - Math.PI / 2));
-    const [hi, lo] = partColor(d);
-    const grd = ctx.createLinearGradient(-pw / 2, 0, pw / 2, 0);
-    grd.addColorStop(0, lo);
-    grd.addColorStop(0.45, hi);
-    grd.addColorStop(1, lo);
-    ctx.fillStyle = grd;
-    roundRect(-pw / 2, -ph / 2, pw, ph, Math.min(4, pw * 0.2));
-    ctx.fill();
-    ctx.restore();
-  }
-}
-
-function drawTitleScene() {
-  fillStars();
-  state.cam.x = 280000;
-  state.cam.y = 180000;
-  state.cam.zoom = state.h / 900000;
-  const earth = { radius: 400000 };
-  drawPlanet(earth, state.t * 0.05);
-  // A small stack on the limb.
-  const pad = worldToScreen(Math.cos(0.35) * 400000, Math.sin(0.35) * 400000);
-  ctx.save();
-  ctx.translate(pad.x, pad.y);
-  ctx.rotate(-0.35);
-  ctx.fillStyle = '#f4f7fb';
-  ctx.fillRect(-3, -46, 6, 40);
-  ctx.fillStyle = '#ffb15a';
-  ctx.beginPath();
-  ctx.moveTo(-4, -6); ctx.lineTo(4, -6); ctx.lineTo(8, 10); ctx.lineTo(-8, 10); ctx.fill();
-  ctx.restore();
-}
-
-function drawBuilderScene() {
-  fillStars();
-  ctx.fillStyle = 'rgba(7,9,16,0.35)';
-  ctx.fillRect(0, 0, state.w, state.h);
-  if (!state.build) return;
-  const stats = analyze(state.build);
-  const scale = Math.min(8, (state.h * 0.62) / Math.max(30, stats.height));
-  drawBuildRocket(state.build, state.w / 2, state.h * 0.46, scale);
-  ctx.fillStyle = 'rgba(255,180,80,0.9)';
-  ctx.font = '600 13px Segoe UI, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(state.build.name, state.w / 2, state.h * 0.16);
-}
-
-function drawFlightScene() {
-  const sim = state.sim;
-  const v = sim.vessels[sim.active];
-  const body = sim.system[v.soi];
-  const alt = Math.hypot(v.x, v.y) - body.radius;
-  state.cam.x = v.x;
-  state.cam.y = v.y;
-  const view = 260 + Math.max(0, alt) * 0.28;
-  state.cam.zoom = state.w / view;
-  fillStars();
-  const horizonPx = body.radius * state.cam.zoom;
-  if (horizonPx < state.w * 6) drawPlanet(body, state.t * 0.02);
-  else drawCloseGround(body, v);
-  drawVessel(v);
-}
-
-function drawCloseGround(body, v) {
-  const radial = Math.atan2(v.y, v.x);
-  const steps = 28;
-  const span = (state.w / state.cam.zoom) / body.radius;
-  ctx.beginPath();
-  for (let i = 0; i <= steps; i++) {
-    const a = radial - span + (2 * span * i) / steps;
-    const h = sampleHeight(body.terrain, a);
-    const ground = body.radius + (body.ocean && h < 0 ? 0 : Math.max(0, h));
-    const p = worldToScreen(Math.cos(a) * ground, Math.sin(a) * ground);
-    if (i === 0) ctx.moveTo(p.x, p.y);
-    else ctx.lineTo(p.x, p.y);
-  }
-  ctx.lineTo(state.w + 40, state.h + 40);
-  ctx.lineTo(-40, state.h + 40);
-  ctx.closePath();
-  const g = ctx.createLinearGradient(0, state.h * 0.45, 0, state.h);
-  g.addColorStop(0, '#1d4e86');
-  g.addColorStop(0.25, '#1a6b45');
-  g.addColorStop(1, '#0d2a22');
-  ctx.fillStyle = g;
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(190, 230, 255, 0.55)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-}
-
-function render() {
-  if (state.screen === 'title') drawTitleScene();
-  else if (state.screen === 'builder') drawBuilderScene();
-  else if (state.screen === 'flight') drawFlightScene();
+  renderer.render(state, dt || 0.016);
 }
 
 function el(tag, attrs = {}, kids = []) {
@@ -348,8 +65,6 @@ function el(tag, attrs = {}, kids = []) {
 function showTitle() {
   state.screen = 'title';
   ui.innerHTML = '';
-  const moon = el('button', { class: 'sky-moon', 'data-action': 'moon', 'aria-label': 'Moon' });
-  moon.addEventListener('click', () => { state.moonTaps += 1; moon.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.08)' }, { transform: 'scale(1)' }], { duration: 280 }); });
   const wrap = el('div', { class: 'title-wrap' }, [
     el('p', { class: 'sub', html: 'A flight workshop' }),
     el('h1', { class: 'logo', html: 'ORBIT FORGE' }),
@@ -367,7 +82,19 @@ function showTitle() {
   const settings = el('button', { html: 'Settings', style: 'grid-column:1 / -1' });
   settings.addEventListener('click', () => showSettings());
   actions.append(settings);
-  ui.append(moon, wrap, actions);
+  ui.append(wrap, actions);
+  canvas.onclick = (ev) => {
+    if (state.screen !== 'title' || !renderer.hits.moon) return;
+    const m = renderer.hits.moon;
+    const pt = renderer.projectCss(m.x, m.y);
+    const dx = ev.clientX - pt.x;
+    const dy = ev.clientY - pt.y;
+    if (dx * dx + dy * dy < (m.cssR + 16) ** 2) {
+      state.save.moonTaps = (state.save.moonTaps || 0) + 1;
+      if (state.save.moonTaps >= 7) state.save.secrets.hook = state.save.secrets.hook || 'unlocked';
+      writeSave(state.save);
+    }
+  };
 }
 
 function showCareer() {
@@ -474,20 +201,31 @@ function openBuilder(sandbox) {
   row.append(back, launch);
   const chips = el('div', { class: 'scroll panel', style: 'margin-bottom:8px' });
   const gate = { ...state.save, sandbox: !!sandbox };
-  for (const part of PARTS.filter((p) => partUnlocked(p, gate)).slice(0, 18)) {
-    chips.append(el('button', { class: 'part-chip', html: `${part.name}<small>${part.category}</small>` }));
+  const cats = el('div', { class: 'scroll', style: 'margin-bottom:8px' });
+  for (const cat of CATEGORIES) {
+    const b = el('button', { class: state.category === cat ? 'primary' : '', html: cat });
+    b.addEventListener('click', () => { state.category = cat; openBuilder(sandbox); });
+    cats.append(b);
   }
-  void CATEGORIES;
-  void BLUEPRINTS;
-  void blueprintUnlocked;
+  for (const part of PARTS.filter((p) => partUnlocked(p, gate) && p.category === state.category)) {
+    const chip = el('button', { class: 'part-chip' });
+    const img = document.createElement('img');
+    img.src = renderer.icons.get(part.id);
+    img.alt = '';
+    chip.append(img, document.createTextNode(part.name));
+    chip.addEventListener('pointerdown', (ev) => startPartDrag(ev, part.id));
+    chips.append(chip);
+  }
+  bottom.append(cats);
   bottom.append(chips, row);
   ui.append(top, bottom);
 }
 
 function startFlight() {
   state.screen = 'flight';
-  state.sim = createSim({ cinematics: false });
-  launch(state.sim, state.build || makeBlueprint('aether'), 'meridian');
+  state.sim = createSim({ cinematics: false, realistic: !!state.save.settings.realistic });
+  state.sim.realistic = !!state.save.settings.realistic;
+  launch(state.sim, state.build || makeBlueprint('aether'), state.siteId || 'meridian');
   state.sim.input.throttle = 1;
   state.sim.input.sas = 'radial';
   state.auto = true;
@@ -530,6 +268,78 @@ function updateReadout() {
     <div><b>${Math.round((state.sim.input.throttle || 0) * 100)}%</b><span>Throttle</span></div>`;
 }
 
+function startPartDrag(ev, defId) {
+  const def = PARTS.find((p) => p.id === defId);
+  const up = (e) => {
+    window.removeEventListener('pointerup', up);
+    if (!state.build) return;
+    const world = renderer.unproject(e.clientX, e.clientY);
+    let best = null;
+    let bestD = 22;
+    for (const n of openStackNodes(state.build)) {
+      const d = Math.hypot(n.x - world.x, n.y - world.y);
+      if (d < bestD) { best = n; bestD = d; }
+    }
+    if (!best) return;
+    const dir = Math.abs(nxy(best)) > 0.5 ? nxy(best) : 'down';
+    const opposite = { up: 'down', down: 'up', left: 'right', right: 'left' };
+    const child = def.nodes.find((nd) => nd.dir === opposite[dir]) || def.nodes[0];
+    state.undo = state.undo || [];
+    state.undo.push(cloneBuild(state.build));
+    try {
+      attachWithSymmetry(state.build, defId, best.partUid, best.nodeId, child.id, 0);
+      autoStage(state.build);
+    } catch { /* snap missed a legal node */ }
+    openBuilder(state.sandbox);
+  };
+  window.addEventListener('pointerup', up);
+  ev.preventDefault();
+}
+function nxy(node) {
+  if (Math.abs(node.ny) >= Math.abs(node.nx)) return node.ny >= 0 ? 'up' : 'down';
+  return node.nx >= 0 ? 'right' : 'left';
+}
+
+function reviewProgress() {
+  if (!state.sim) return;
+  const { done } = evaluateFlight(state.sim, state.save);
+  let changed = false;
+  for (const m of done) {
+    if (!state.save.completed[m.id]) {
+      state.save.completed[m.id] = true;
+      state.save.budget = (state.save.budget || 0) + 40000;
+      changed = true;
+    }
+  }
+  for (const land of state.sim.log.landings) {
+    if (land.kind === 'barge' && land.fuelFrac < 0.02 && !state.save.secrets.nova) {
+      state.save.secrets.nova = 'unlocked';
+      changed = true;
+    }
+  }
+  if (state.sim.log.catches.length && !state.sim.log.catchCounted) {
+    state.sim.log.catchCounted = true;
+    state.save.catchStreak = (state.save.catchStreak || 0) + 1;
+    if (state.save.catchStreak >= 3 && !state.save.secrets.leviathan) state.save.secrets.leviathan = 'unlocked';
+    changed = true;
+  }
+  for (const id of state.sim.log.visited) {
+    if (!state.save.visited.includes(id)) {
+      state.save.visited.push(id);
+      changed = true;
+    }
+  }
+  if (PLANETS.every((id) => state.save.visited.includes(id)) && !state.save.secrets.helios) {
+    state.save.secrets.helios = 'unlocked';
+    changed = true;
+  }
+  if (MISSIONS.every((m) => state.save.completed[m.id]) && !state.save.secrets.phantom) {
+    state.save.secrets.phantom = 'unlocked';
+    changed = true;
+  }
+  if (changed) writeSave(state.save);
+}
+
 function dragControl(e, node, move, end) {
   const rect = node.getBoundingClientRect();
   const id = e.pointerId;
@@ -557,7 +367,8 @@ function frame(now) {
     step(state.sim, dt);
     updateReadout();
   }
-  render();
+  render(dt);
+  if (state.screen === 'flight') reviewProgress();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
