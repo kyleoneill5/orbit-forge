@@ -1,21 +1,51 @@
-# Orbit Forge and Spaceflight Simulator
+# Orbit Forge and Spaceflight Simulator: an honest comparison
 
-Checked against the public Spaceflight Simulator wiki (parts category lists 81 items; engines page lists seven liquid engines plus RCS; career achievements are per-body copies of altitude, space, orbit, landing, docking, and return). Counts below are from this repository.
+This comparison comes from playing Orbit Forge (desktop keyboard and mouse, plus an emulated iPhone 17 Pro Max touch screen through Playwright) and from Spaceflight Simulator's public wiki and store pages. I did not have a physical iPhone, so the touch results come from emulated touch events (CDP), not real fingers. Each row says Better, Equal or Worse, and the notes say why.
+
+## What we tested, and how
+
+`npm run playtest` flies the game in a real browser on desktop and on mobile touch. It covers:
+
+- every flight control;
+- the builder;
+- the rocket picker for every preset and secret;
+- manual staging, then flying the spent booster home;
+- autopilot ascent to orbit;
+- Aether Heavy and Colossus missions;
+- all five secret vehicles.
+
+It fails on any console error, any hard landing, and any orbit outside Pe > 100 km / Ap < 400 km. `npm test` runs the same physics headless: full missions for Aether (Iron Deck landing), Aether Heavy (two boosters to the zone and one to the deck), and Colossus (hot staging and a tower catch).
+
+## Side by side
 
 | Area | Spaceflight Simulator | Orbit Forge | Result |
 | --- | --- | --- | --- |
-| Building | Drag parts, symmetry, rotate, stage, blueprints | Snap within 22 m, symmetry, rotate, flip, undo, auto-stage, designs saved on the device, live mass, thrust-to-weight, and vacuum delta-v | Equal |
-| Parts | 81 catalog items. Seven liquid engines plus RCS and solids | 103 parts in 8 categories: 15 command, 23 tanks, 18 engines, 15 structure, 18 aero, 4 ground, 6 power, 4 control. Engines cover kerolox, methalox, hypergol, solid, ion, aerospike, nuclear, and fusion. Grid fins, a hot-stage ring, and five secret vehicles are included | Better |
-| Physics and orbits | 2D gravity, drag, heat, patched conics, spheres of influence, time warp | The same model, plus a throttle floor that is off unless Settings → Realistic landings is on. Tests cover a stable orbit, a barge landing, a tower catch, and a Moon landing | Better |
-| Solar system | Inner planets and their moons are the core set | 22 bodies: Sun, Mercury, Venus, Earth, Moon, Mars, Phobos, Deimos, Jupiter, Io, Europa, Ganymede, Callisto, Saturn, Titan, Enceladus, Rhea, Uranus, Titania, Oberon, Neptune, Triton. Each has gravity. Atmospheres are set where the world has one | Better |
-| Controls | Throttle, rotation, stage, warp, map | Stick, throttle, stage, SAS, landing gear, warp, map, and a flight Save / Load | Equal |
-| Graphics | Flat illustrated parts and planets | Lit metal cylinders with a specular streak, dark joints, and flared engine bells. Aether 9's exhaust is an orange column as wide as the engine, with a white-hot core, shock-diamond bands, and bloom on the vehicle and the pad. Methalox plumes are blue-violet. Liftoff steam is a field of noise-textured puffs lit by the flame. The pad is concrete with a lattice tower. From orbit: a starfield, a blue scattering limb, and an Earth atlas with clouds. See `preview/` | Better |
-| Sound | Engine, staging, explosion, music | The engine is a roar: lowpassed rumble, a band-passed body, highpassed crackle, and a sub oscillator, all following the throttle. Methalox sits higher than kerolox. Staging, explosion, success, and a music bed are separate. Synthesized in `src/audio.js` so the game stays offline | Better than a single tone. Still synthesized, built as a rumble |
-| Missions and progression | Career achievements repeat altitude, orbit, landing, and docking per world. The free list is 22 templates | 18 chained missions and 8 contracts (26 goals), plus five secret unlocks. The chain adds a pad return, a barge landing, a tower catch, hot-stage recovery, propellant transfer, and an outer-planet tour | Better |
-| Fun | Sandbox building and crashes | Sandbox plus hover landings (default), a realistic-landing switch, barge and tower recoveries, camera shake, quicksave, and the secret hangar | Better |
+| Flying feel | Simple rotate, throttle and stage. Very forgiving | Throttle, steering with visible engine gimbal, SAS modes, RCS, time warp with physics limits, map, camera zoom and pan, pause. Keys are timed in real time, so a quick tap still counts at low frame rates | Equal. Steering is a little heavier than SFS because the rocket turns on its engines, not on a magic torque |
+| Staging | Detach and fire the next stage | The spent stage falls away with its own momentum. The upper engine lights after a short delay. Colossus hot-stages with vent flames. Every recoverable booster gets its own flight computer | Better |
+| Booster recovery | Not a core feature. You fly it yourself if you want | Boost-back, entry burn, landing burn, Iron Deck drone ship downrange, landing-zone returns for early or side boosters, and Talon Tower catches. You can switch to the booster and take over at any time | Better. This is the strongest reason to play Orbit Forge instead |
+| Rocket looks | Flat illustrated parts | Metal tanks with shading and welds, a clamshell ogive fairing, a nine-engine cluster and a large-cluster base with gimballing bells, a Colossus-style ship with a nose, flaps, hex heat-shield tiles on the windward side and a hot-stage ring | Better, but still 2D. The tiles read as tiles only when zoomed in. From far away they are a dark half |
+| Exhaust | Simple flame sprite | White-yellow core fading to orange; translucent envelopes that widen with altitude and balloon in vacuum; shock diamonds low in the air; merged columns for engine clusters; steam and dust at the pad; a heat-shimmer ripple behind the flame. The flame stops at the deck instead of shining through the ground | Better. The heat shimmer is a simple strip offset, not true refraction |
+| Builder | Mature drag, snap, symmetry and blueprints | Drag, snap, rotate, flip, delete, symmetry, undo, auto-staging, saved designs, mass, TWR and delta-v | Equal. SFS's builder is more polished and has community sharing |
+| Content and progression | Career with many per-world achievements, large community | 18 chained missions, 8 contracts, 22 bodies and five secret vehicles | Worse on community: there is no blueprint sharing or online community. Equal on single-player content |
+| Physics scale | Small planets, quick orbits | Also small: Earth radius 400 km, so orbital speed is about 1.6 to 2 km/s. The HUD marks it as scaled | Equal |
+| Performance | Runs well on old phones | Canvas 2D. Smooth on a modern desktop and phone. In headless software rendering it runs at about 10 fps, and the game stays correct there | Probably Worse on very old phones. Not measured on real hardware |
+| Sound | Recorded effects and music | Synthesized engine roar, staging, explosion and music | Worse. It is clearly synthesized |
+| Mobile UI | Built for phones first | 44 px+ touch targets, safe areas, a throttle slider, hold-to-steer buttons, pinch zoom and pan | Equal in our emulated runs. Not yet tested by hand on a physical iPhone |
 
-Hover is the default. Realistic landings starts off. Visible names stay original: Aether 9, Aether Heavy, Colossus, Vanguard, Iron Deck, Talon Tower. The owner code `NEILL5` (Settings, or `?owner=NEILL5`) unlocks the five secret vehicles on that device.
+## Where Orbit Forge is still weaker
+
+- No community or blueprint sharing.
+- Sound is synthesized.
+- The tiles, plumes and shimmer are 2D effects. They look good up close and at liftoff. In vacuum the exhaust balloon is convincing, but a far zoom loses detail.
+- Touch was tested only with emulated touch, not by hand on an iPhone.
+- If you fly a booster yourself and crash it, the "Vehicle lost" card offers "Fly the other craft". It works, but it is one extra tap.
+
+## Bottom line
+
+Orbit Forge beats Spaceflight Simulator on rocket realism: staging, booster recovery, hot staging, tower catches, engine gimbal and exhaust. It is about even on controls, building and content. It is worse on community, sound and proven old-device performance.
+
+Hover landings are on by default. Realistic landings start off. The visible names are original: Aether 9, Aether Heavy, Colossus, Vanguard, Iron Deck and Talon Tower.
 
 ## Why orbit speed is about 1.6 km/s
 
-Earth's radius here is 400 km, not 6,371 km, and surface gravity stays 9.81 m/s². Circular speed is sqrt(gR) ≈ 2.0 km/s. At 220 km altitude, r = 620 km, so circular speed is sqrt(μ/r) ≈ 1.59 km/s. A real Earth orbit at that height is about 7.8 km/s because the real planet is much larger. The HUD labels the figure "Speed · scaled" above 80 km. It is the speed inside this scale. The smaller worlds are what let a launch, a transfer, and a landing fit one sitting. Builder delta-v uses the same scale.
+Earth's radius here is 400 km, not 6,371 km, and surface gravity stays 9.81 m/s². At 220 km altitude, r = 620 km, so circular speed is sqrt(mu / r), about 1.59 km/s. Smaller worlds are what let a launch, a recovery, a transfer and a landing all fit in one sitting.
