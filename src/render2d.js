@@ -1002,12 +1002,19 @@ export function createRenderer(canvas) {
         // Scale by how many bells are lit: a three-engine landing burn kicks up far less than a nine-engine liftoff.
         const litFrac = e.p.bells ? Math.sqrt(Math.max(1, e.p.activeBells || e.p.bells) / e.p.bells) : 1;
         const strength = clamp(1 - agl / (plumeLen * 4 + 60), 0.15, 1) * power * litFrac * (v.flew ? 0.6 : 1);
-        const n = Math.ceil(strength * 5 * rate * (dtF * 60));
+        // A returning craft coming down on its landing burn (Starship, boosters) kicks up a thinner cloud than a
+        // liftoff, and that cloud clears within about a second of the engines cutting off, so the landed ship stays visible.
+        const vr = v.vx * ux + v.vy * uy;
+        const landing = !!v.flew && vr < -1;
+        const n = Math.ceil(strength * (landing ? 2.2 : 5) * rate * (dtF * 60));
         for (let k = 0; k < n; k++) {
           const side = Math.random() < 0.5 ? -1 : 1;
           const sp = (14 + Math.random() * 26) * (0.6 + strength * 0.5);
           const kind = Math.random() < 0.88 ? 'steam' : 'dust';
-          spawn(kind, gx + tx * side * Math.random() * 6, gy + ty * side * Math.random() * 6,
+          if (landing) spawn(kind, gx + tx * side * Math.random() * 6, gy + ty * side * Math.random() * 6,
+            tx * side * sp * 1.2 + ux * Math.random() * 3, ty * side * sp * 1.2 + uy * Math.random() * 3,
+            0.8 + Math.random() * 0.7, 2.5 + Math.random() * 3 * strength, 2 + Math.random() * 2, 0.34);
+          else spawn(kind, gx + tx * side * Math.random() * 6, gy + ty * side * Math.random() * 6,
             tx * side * sp + ux * Math.random() * 6, ty * side * sp + uy * Math.random() * 6,
             3 + Math.random() * 4, 4 + Math.random() * 5 * strength, 3 + Math.random() * 4, 0.85);
         }
@@ -1065,7 +1072,7 @@ export function createRenderer(canvas) {
           const side = Math.random() < 0.5 ? -1 : 1; const sp = (fx.soft ? 1.5 : 6) + Math.random() * spMax;
           // At sea the spray spreads out low and to the sides and clears quickly, instead of hanging as a cloud over the capsule.
           if (sea) spawn('steam', gx + tx * side * (1 + Math.random() * 3), gy, tx * side * sp * 1.3, ty * side * sp * 1.3 + (fx.y / r0) * Math.random() * 1.5, 0.9 + Math.random() * 0.7, 1.6, 1.6, 0.32);
-          else spawn(fx.kind === 'barge' ? 'steam' : 'dust', gx, gy, tx * side * sp + (fx.x / r0) * Math.random() * 3, ty * side * sp + (fx.y / r0) * Math.random() * 3, 2 + Math.random() * 2, 3, 4, 0.7);
+          else spawn(fx.kind === 'barge' ? 'steam' : 'dust', gx, gy, tx * side * sp * 1.3 + (fx.x / r0) * Math.random() * 3, ty * side * sp * 1.3 + (fx.y / r0) * Math.random() * 2, 0.8 + Math.random() * 0.7, 2, 2.5, 0.34);
         }
       }
     }
