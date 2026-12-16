@@ -670,6 +670,97 @@ add({
   nodes: stack(2, 2, false), secret: 'phantom', unlock: 'secret',
 });
 
+// —— Saturn V (Apollo) ——
+tank({
+  id: 'tank-sic', name: 'S-IC First Stage', shape: 'tank-saturn', livery: 'sic',
+  blurb: 'Boeing-built first stage. 10.1 m wide, about 2,160 t of RP-1 and liquid oxygen.',
+  w: 10.1, h: 36, dry: 120000, fuel: 2160000, fuelType: 'kerolox', unlock: 'm-heavy',
+});
+eng({
+  id: 'engine-f1-5', name: 'F-1 Cluster (5)', blurb: 'Five F-1s: 33.9 MN at liftoff. Four outboard gimbal, the centre is fixed and shuts down early.',
+  w: 10.1, h: 6, dry: 42000, thrustSL: 5 * 6770000, thrustVac: 5 * 7770000, ispSL: 263, ispVac: 304,
+  fuelType: 'kerolox', funMin: 0, realMin: 1, gimbal: 6, bells: 5, presets: [5, 4], ceco: 0.18,
+  plume: 'kerolox', shape: 'f1five', unlock: 'm-heavy',
+  nodes: [node('top', 0, 3, 'up', 'stack')],
+});
+add({
+  id: 'sep-sic', name: 'S-IC/S-II Separation Plane', category: 'Structure', shape: 'decoupler',
+  blurb: 'First-plane separation. Retro-rockets push the spent S-IC back.',
+  w: 10.1, h: 0.5, dry: 900, decoupler: 1, retro: 8, nodes: stack(10.1, 0.5, false), unlock: 'm-heavy',
+});
+add({
+  id: 'interstage-sii', name: 'S-II Aft Interstage', category: 'Structure', shape: 'interstage-saturn',
+  blurb: 'The skirt around the J-2s. Drops 30 s after S-II ignition (second-plane separation).',
+  w: 10.1, h: 5.6, dry: 4800, decoupler: 1, delayFire: 30, nodes: stack(10.1, 5.6, false), unlock: 'm-heavy',
+});
+eng({
+  id: 'engine-j2-5', name: 'J-2 Cluster (5)', blurb: 'Five J-2s on the S-II. 5.2 MN in vacuum, Isp 421 s. Centre engine cuts off early.',
+  w: 10.1, h: 4.2, dry: 8000, thrustSL: 5 * 486000, thrustVac: 5 * 1033000, ispSL: 200, ispVac: 421,
+  fuelType: 'hydrolox', funMin: 0, realMin: 1, gimbal: 6, bells: 5, presets: [5, 4], ceco: 0.3, ullage: 1,
+  plume: 'hydrolox', shape: 'j2five', unlock: 'm-heavy',
+  nodes: [node('top', 0, 2.1, 'up', 'stack'), node('bottom', 0, -2.1, 'down', 'stack')],
+});
+tank({
+  id: 'tank-sii', name: 'S-II Second Stage', shape: 'tank-saturn', livery: 'sii',
+  blurb: 'North American second stage. About 444 t of liquid hydrogen and oxygen.',
+  w: 10.1, h: 21, dry: 32000, fuel: 444000, fuelType: 'hydrolox', unlock: 'm-heavy',
+});
+add({
+  id: 'sep-sii', name: 'S-II/S-IVB Separation', category: 'Structure', shape: 'cone-saturn',
+  blurb: 'Tapers 10.1 m to 6.6 m. Stays on the S-II when the S-IVB leaves.',
+  w: 10.1, h: 3.4, dry: 3600, decoupler: 1, retro: 4,
+  nodes: [node('top', 0, 1.7, 'up', 'stack'), node('bottom', 0, -1.7, 'down', 'stack')], unlock: 'm-heavy',
+});
+eng({
+  id: 'engine-j2', name: 'J-2', blurb: 'One restartable J-2. Burn to orbit, then relight for the second burn. 1,033 kN, Isp 421 s.',
+  w: 2.0, h: 3.4, dry: 1600, thrustSL: 486000, thrustVac: 1033000, ispSL: 200, ispVac: 421,
+  fuelType: 'hydrolox', funMin: 0, realMin: 0.6, gimbal: 7, ullage: 1, plume: 'hydrolox', unlock: 'm-heavy',
+  nodes: [node('top', 0, 1.7, 'up', 'stack'), node('bottom', 0, -1.7, 'down', 'stack')],
+});
+tank({
+  id: 'tank-sivb', name: 'S-IVB Third Stage', shape: 'tank-saturn', livery: 'sivb',
+  blurb: 'Douglas third stage. About 109 t of hydrogen and oxygen for orbit and the second burn.',
+  w: 6.6, h: 15, dry: 11000, fuel: 109000, fuelType: 'hydrolox', unlock: 'm-heavy',
+});
+add({
+  id: 'iu', name: 'Instrument Unit', category: 'Command', shape: 'ring',
+  blurb: 'The ring of guidance computers that flies the Saturn V.',
+  w: 6.6, h: 0.9, dry: 2000, command: 1, torque: 400000, battery: 200, nodes: stack(6.6, 0.9, false), unlock: 'm-heavy',
+});
+add({
+  id: 'sla', name: 'Spacecraft-LM Adapter', category: 'Structure', shape: 'cone-saturn',
+  blurb: 'Tapers 6.6 m to 3.9 m. The lunar module rides inside.',
+  w: 6.6, h: 8.5, dry: 17000, nodes: [node('top', 0, 4.25, 'up', 'stack'), node('bottom', 0, -4.25, 'down', 'stack')], unlock: 'm-heavy',
+});
+add({
+  id: 'sep-csm', name: 'CSM Separation Ring', category: 'Structure', shape: 'decoupler',
+  blurb: 'Lets the Apollo CSM fly free.', w: 3.9, h: 0.3, dry: 100, decoupler: 1,
+  nodes: stack(3.9, 0.3, false), unlock: 'm-heavy',
+});
+eng({
+  id: 'engine-sps', name: 'SPS Engine', blurb: 'The service module engine. 91 kN, Isp 314 s. Used for the deorbit burn.',
+  w: 2.4, h: 3.6, dry: 300, thrustSL: 40000, thrustVac: 91000, ispSL: 200, ispVac: 314,
+  fuelType: 'kerolox', funMin: 0, realMin: 1, gimbal: 6, plume: 'hypergol', unlock: 'm-heavy',
+  nodes: [node('top', 0, 1.8, 'up', 'stack'), node('bottom', 0, -1.8, 'down', 'stack')],
+});
+tank({
+  id: 'apollo-sm', name: 'Apollo Service Module', shape: 'apollo-sm',
+  blurb: 'Propellant, fuel cells and radiators for the CSM.',
+  w: 3.9, h: 7.5, dry: 6100, fuel: 18400, fuelType: 'kerolox', unlock: 'm-heavy',
+});
+add({
+  id: 'apollo-cm', name: 'Apollo Command Module', category: 'Command', shape: 'apollo-cm',
+  blurb: 'Three seats behind an ablative heat shield. Comes home under three main chutes.',
+  w: 3.9, h: 3.2, dry: 5560, command: 3, torque: 30000, battery: 400, shield: 1, chuteSet: 'apollo',
+  nodes: [node('bottom', 0, -1.6, 'down', 'stack'), node('top', 0, 1.6, 'up', 'stack')], unlock: 'm-heavy',
+});
+add({
+  id: 'les', name: 'Launch Escape System', category: 'Aero', shape: 'les',
+  blurb: 'Escape tower and boost cover. Jettisoned after S-II ignition.',
+  w: 1.4, h: 10, dry: 4200, fairing: 1, delayFire: 6,
+  nodes: [node('bottom', 0, -5, 'down', 'stack')], unlock: 'm-heavy',
+});
+
 export const PARTS = LIST;
 export const PART_BY_ID = Object.fromEntries(PARTS.map((p) => [p.id, p]));
 

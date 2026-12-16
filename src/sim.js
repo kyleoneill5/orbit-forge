@@ -317,6 +317,7 @@ function separateStage(sim, v, stageNum) {
   for (const p of v.parts) {
     const d = getPart(p.defId);
     if (p.stage !== stageNum) continue;
+    if (d.delayFire) { p.fireAt = sim.t + d.delayFire; continue; }
     if (d.fairing) {
       p.gone = true;
       for (const c of v.parts) if (c.parent === p.uid) c.parent = null;
@@ -325,6 +326,32 @@ function separateStage(sim, v, stageNum) {
   }
   splitVessel(sim, v);
   sim.fx.push({ type: 'stage', x: v.x, y: v.y, soi: v.soi });
+  // Separation retro-rockets and ullage motors puff at the stage plane.
+  for (const p of v.parts) {
+    if (p.gone) continue;
+    const d = getPart(p.defId);
+    if (p.stage === stageNum && (d.ullage || d.retro)) sim.fx.push({ type: 'ullage', x: v.x, y: v.y, soi: v.soi, angle: v.angle, ox: p.ox, oy: p.oy, w: d.w, vessel: v.id });
+  }
+}
+
+/** Timed events after staging: the S-II aft interstage drop and the escape tower jettison. */
+function delayedSeparations(sim, v) {
+  let fired = false;
+  for (const p of v.parts) {
+    if (p.gone || p.fired || p.fireAt == null || sim.t < p.fireAt) continue;
+    const d = getPart(p.defId);
+    p.fireAt = null;
+    if (d.fairing) {
+      p.gone = true;
+      for (const c of v.parts) if (c.parent === p.uid) c.parent = null;
+      note(sim, d.id === 'les' ? 'Escape tower jettisoned' : 'Fairing away');
+      sim.fx.push({ type: 'ullage', x: v.x, y: v.y, soi: v.soi, angle: v.angle, ox: p.ox, oy: p.oy, w: d.w, vessel: v.id, les: true });
+    } else if (d.decoupler) {
+      p.fired = true; fired = true;
+      note(sim, 'Interstage away');
+    }
+  }
+  if (fired) splitVessel(sim, v);
 }
 
 function isDetached(p, parts) {
@@ -835,6 +862,12 @@ function integrateVessel(sim, v, dt, isActive) {
       if (p.defId === 'engine-nuclear' && !wantNovaVac) continue;
     }
     if (v.profile === 'helios') continue;
+    if (d.ceco && (p.activeBells || d.bells) >= d.bells) {
+      // Centre engine cutoff near the end of the stage burn (pogo and g-load relief).
+      const left = fuelAvailable(v, p, d.fuelType);
+      if (p.fuel0 == null) p.fuel0 = left;
+      if (p.fuel0 > 0 && left / p.fuel0 < d.ceco) { p.activeBells = d.bells - 1; note(sim, 'Centre engine cutoff'); }
+    }
     const scale = (p.activeBells || d.bells || 1) / (d.bells || 1);
     const floor = sim.realistic ? d.realMin : d.funMin;
     let throttle = mapThrottle(throttleCmd, floor);
@@ -1177,6 +1210,7 @@ export function step(sim, dt) {
       n++;
     }
   }
+  for (const vessel of [...sim.vessels]) delayedSeparations(sim, vessel);
   updateLog(sim);
   // Keep plume fx from flooding memory. The renderer drains what it needs.
   if (sim.fx.length > 80) sim.fx.splice(0, sim.fx.length - 40);
