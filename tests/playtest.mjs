@@ -111,7 +111,7 @@ class Player {
   async shot(name) {
     const file = path.join(OUT, this.device + '-' + name + '.png');
     // CSS-pixel captures: device-pixel captures of a busy canvas take tens of seconds in software GL.
-    await this.page.screenshot({ path: file, scale: 'css', timeout: 90000 });
+    await this.page.screenshot({ path: file, scale: 'css', timeout: process.env.SHOT_TIMEOUT ? Number(process.env.SHOT_TIMEOUT) : 300000 });
     return file;
   }
   /** Snapshot of the flight in plain numbers. */
@@ -815,8 +815,19 @@ async function dragonState(p) {
 }
 /** Wait on game time for a condition over dragonState (polls once a second). */
 async function untilDragon(p, pred, budgetMs) {
-  const end = Date.now() + budgetMs; let d = await dragonState(p);
-  while (Date.now() < end) { if (pred(d) || d.exploded) return d; await sleep(1000); d = await dragonState(p); }
+  // budgetMs is wall time, but headless browsers (especially mobile, or a loaded box) can run the sim well
+  // below real time: a Starship return needs ~600 s of game time from the plasma shot to touchdown, which
+  // took 9-12 min of wall time on passes but over 25 min on loaded runs that were then scored as failures
+  // while the ship was still descending at 58-74 km. So keep waiting past the wall budget while game time
+  // keeps advancing, up to 4x the wall budget, and stop early only if the game clock stalls for 3 min.
+  const start = Date.now(); const hard = start + budgetMs * 4; const gameBudget = budgetMs / 1000;
+  let d = await dragonState(p); const t0 = d.t; let lastT = d.t, lastAdvance = Date.now();
+  while (Date.now() < hard) {
+    if (pred(d) || d.exploded) return d;
+    await sleep(1000); d = await dragonState(p);
+    if (d.t > lastT + 0.01) { lastT = d.t; lastAdvance = Date.now(); }
+    if (Date.now() - start >= budgetMs && (d.t - t0 >= gameBudget || Date.now() - lastAdvance > 180000)) return d;
+  }
   return d;
 }
 async function maxWarp(p) { for (let i = 0; i < 4; i++) { try { await p.press('warp-up'); } catch { break; } } }
