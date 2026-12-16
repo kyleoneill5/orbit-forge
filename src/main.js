@@ -636,7 +636,12 @@ function updateHud(force) {
   if (v && v.hook && !v.hook.released) {
     wants.push(['release', 'Release', () => cmd('release')]);
   }
-  if (v && v.chute != null && v.parts.some((p) => !p.gone && getPart(p.defId).chute)) wants.push(['chute', 'Chutes', () => cmd('chute')]);
+  // Chutes only when a canopy can actually come out: unripped chutes, not already fully open or cut away,
+  // airborne, and no separator still holding the capsule to a booster stack (entry separators excepted).
+  const chuteReady = v && !v.landed && !v.chuteCut && (v.chute || 0) < 2
+    && v.parts.some((p) => !p.gone && !p.ripped && getPart(p.defId).chute)
+    && !v.parts.some((p) => !p.gone && !p.fired && getPart(p.defId).decoupler && !getPart(p.defId).entrySep);
+  if (chuteReady) wants.push(['chute', 'Chutes', () => cmd('chute')]);
   if (v && !v.abort && v.parts.some((p) => !p.gone && getPart(p.defId).superDraco) && v.parts.some((p) => !p.gone && !p.fired && p.defId === 'dragon-sep')) {
     wants.push(['abort', 'Abort', () => { state.auto = false; state.returning = false; cmd('abort'); }]);
   }
