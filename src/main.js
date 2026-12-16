@@ -857,7 +857,14 @@ function frame(now) {
         if (v.landed || v.caught || v.exploded) { state.recover = false; sim.input.throttle = 0; }
       }
       updateRecoveries(sim);
-      sim.holdRails = !!(state.auto || state.recover);
+      // Returns, aborts and booster recoveries steer the craft: keep them on real physics at high warp,
+      // otherwise on-rails warp skips the attitude control and the ship can reach entry not belly-first.
+      const recovering = sim.vessels.some((x, i) => i !== sim.active && x.recTgt && !x.landed && !x.caught && !x.exploded);
+      sim.holdRails = !!(state.auto || state.recover || state.returning || recovering || (v && v.abort && v.abort.phase !== 'down'));
+      if (v && (state.returning || (v.abort && v.abort.phase !== 'down')) && sim.warp > 4) {
+        const b = sim.system[v.soi];
+        if (Math.hypot(v.x, v.y) - b.radius < 110000) sim.warp = 4; // guidance gets real-time-ish steps to hold attitude
+      }
       step(sim, dt);
       if (sim.vessels.length > n0) {
         const back = armRecovery(sim, sim.vessels.slice(n0));
