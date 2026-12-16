@@ -802,15 +802,20 @@ export function createRenderer(canvas) {
       const across = 0.5 * (geo.h * Math.abs(Math.sin(rel)) + gw * Math.abs(Math.cos(rel)));
       const along = 0.5 * (geo.h * Math.abs(Math.cos(rel)) + gw * Math.abs(Math.sin(rel)));
       const R = Math.max(1, across);
-      const lead = along + R * 0.08;
+      const T = Math.min(R, gw * 0.75 + 1);
+      const lead = along + T * 0.06;
       const flick = 0.85 + 0.15 * Math.sin(t * 37 + v.x * 0.01);
       const col = k < 0.5 ? [255, 120 + k * 160, 50 + k * 80] : [255, 200 + (k - 0.5) * 100, 130 + (k - 0.5) * 240];
       ctx.globalCompositeOperation = 'lighter';
+      const sr = Math.sin(rel), cr = Math.cos(rel);
+      const belly = geo.h > gw * 2.5 && Math.abs(sr) > 0.5;
       // Ionised wake.
-      const len = R * (3 + 7 * k);
+      if (!belly) {
+      const len = Math.max(R * 1.5, Math.min(R, gw * 2) * (3 + 7 * k));
       const g = ctx.createLinearGradient(0, lead, 0, -len);
-      g.addColorStop(0, 'rgba(' + col.map(Math.round).join(',') + ',' + 0.5 * k * flick + ')');
-      g.addColorStop(0.3, 'rgba(255,110,150,' + 0.22 * k + ')');
+      const wa = T < R * 0.6 ? 0.6 : 1; // a long body's broad wake is fainter per unit area
+      g.addColorStop(0, 'rgba(' + col.map(Math.round).join(',') + ',' + 0.5 * k * flick * wa + ')');
+      g.addColorStop(0.3, 'rgba(255,110,150,' + 0.22 * k * wa * wa + ')');
       g.addColorStop(1, 'rgba(200,80,255,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -819,11 +824,64 @@ export function createRenderer(canvas) {
       ctx.lineTo(R * 0.25, -len);
       ctx.quadraticCurveTo(R * 1.5, -len * 0.3, R * 1.1, lead * 0.6);
       ctx.fill();
-      // Bow shock cap on the windward side.
-      ctx.fillStyle = 'rgba(' + col.map(Math.round).join(',') + ',' + 0.6 * k * flick + ')';
-      ctx.beginPath(); ctx.ellipse(0, lead * 0.92, R * (1.05 + 0.25 * k), R * (0.35 + 0.2 * k), 0, 0, Math.PI); ctx.fill();
-      drawGlow(ctx, 0, lead, R * (1.2 + k), col.map(Math.round), 0.7 * k);
-      if (k > 0.45) drawGlow(ctx, 0, lead, R * 0.6, [255, 250, 240], (k - 0.45) * 1.6);
+      }
+      const cs = col.map(Math.round);
+      if (belly) {
+        // A long body flying belly-first: the shock layer is a thin glowing sheet standing just off the
+        // windward side along its whole length, brightest where the flow meets it most squarely.
+        const ax = -sr, ay = cr;                        // nose direction in the flow frame (+y = into the flow)
+        const sg = sr >= 0 ? 1 : -1; const nx = cr * sg, ny = sr * sg; // windward normal
+        let bw = 0; // hull width, flaps and fins aside
+        for (const q of v.parts) if (!q.gone && Math.abs(q.ox - geo.cx) < 0.3) bw = Math.max(bw, getPart(q.defId).w);
+        const Wd = (bw || gw * 0.6) / 2; const u0 = geo.minY - geo.cy, u1 = geo.maxY - geo.cy;
+        const off = Wd * 1.08; const th = Wd * (0.35 + 0.5 * k);
+        const N = 10; const inner = []; const outer = [];
+        for (let i = 0; i <= N; i++) {
+          const u = u0 + (u1 - u0) * i / N;
+          const taper = Math.sin(Math.PI * (0.08 + 0.84 * i / N)); // thinner round the ends
+          inner.push([ax * u + nx * off, ay * u + ny * off]);
+          outer.push([ax * u + nx * (off + th * taper), ay * u + ny * (off + th * taper)]);
+        }
+        ctx.fillStyle = 'rgba(' + cs.join(',') + ',' + 0.55 * k * flick + ')';
+        ctx.beginPath(); ctx.moveTo(inner[0][0], inner[0][1]);
+        for (const q of inner) ctx.lineTo(q[0], q[1]);
+        for (let i = outer.length - 1; i >= 0; i--) ctx.lineTo(outer[i][0], outer[i][1]);
+        ctx.closePath(); ctx.fill();
+        // Ionised wake streaming off the hull, narrowing as it cools.
+        const len = Wd * (8 + 16 * k);
+        const ymax = Math.max(inner[0][1], inner[N][1]);
+        const wg = ctx.createLinearGradient(0, ymax, 0, ymax - len);
+        wg.addColorStop(0, 'rgba(' + cs.join(',') + ',' + 0.2 * k * flick + ')');
+        wg.addColorStop(0.3, 'rgba(255,110,150,' + 0.06 * k + ')');
+        wg.addColorStop(1, 'rgba(200,80,255,0)');
+        ctx.fillStyle = wg;
+        ctx.beginPath(); ctx.moveTo(inner[0][0], inner[0][1]);
+        for (const q of inner) ctx.lineTo(q[0], q[1]);
+        const mx = (inner[0][0] + inner[N][0]) / 2;
+        ctx.lineTo(mx + (inner[N][0] - mx) * 0.35, inner[N][1] - len);
+        ctx.lineTo(mx + (inner[0][0] - mx) * 0.35, inner[0][1] - len);
+        ctx.closePath(); ctx.fill();
+        // A soft continuous halo, and a white-hot line right at the shock where it is hottest.
+        for (let i = 1; i < N; i++) {
+          const q = inner[i];
+          drawGlow(ctx, q[0] + nx * th * 0.4, q[1] + ny * th * 0.4, Wd * (1.8 + 1.4 * k), cs, 0.16 * k);
+        }
+        if (k > 0.3) {
+          ctx.strokeStyle = 'rgba(255,248,235,' + Math.min(0.85, (k - 0.3) * 1.4) * flick + ')';
+          ctx.lineWidth = Wd * 0.22; ctx.lineCap = 'round';
+          ctx.beginPath(); for (let i = 1; i < N; i++) { const q = inner[i]; const x = q[0] + nx * th * 0.25, y = q[1] + ny * th * 0.25; if (i === 1) ctx.moveTo(x, y); else ctx.lineTo(x, y); } ctx.stroke();
+        }
+      } else {
+        // Bow shock cap on the windward side.
+        ctx.fillStyle = 'rgba(' + cs.join(',') + ',' + 0.6 * k * flick + ')';
+        ctx.beginPath(); ctx.ellipse(0, lead * 0.92, R * (1.05 + 0.15 * k), T * (0.35 + 0.25 * k), 0, 0, Math.PI); ctx.fill();
+        const nG = Math.max(1, Math.min(5, Math.round(R / Math.max(T, 0.5))));
+        for (let i = 0; i < nG; i++) {
+          const gx = nG === 1 ? 0 : (-1 + 2 * (i + 0.5) / nG) * R * 0.9;
+          drawGlow(ctx, gx, lead, T * (1.2 + k), cs, 0.7 * k);
+          if (k > 0.45) drawGlow(ctx, gx, lead, T * 0.6, [255, 250, 240], (k - 0.45) * 1.6);
+        }
+      }
     }
     ctx.globalCompositeOperation = 'source-over';
     // Hook cable.

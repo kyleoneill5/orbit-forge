@@ -588,6 +588,8 @@ function updateHud(force) {
   const sim = state.sim;
   const tele = document.getElementById('telemetry');
   if (!sim || !tele) return;
+  const th = tele.offsetHeight;
+  if (th && th !== state.hudH) { state.hudH = th; document.documentElement.style.setProperty('--hud-h', th + 'px'); }
   const r = vehicleReadout(sim);
   if (!r) return;
   const info = orbitInfo(sim);
@@ -638,7 +640,7 @@ function updateHud(force) {
   }
   // Chutes only when a canopy can actually come out: unripped chutes, not already fully open or cut away,
   // airborne, and no separator still holding the capsule to a booster stack (entry separators excepted).
-  const chuteReady = v && !v.landed && !v.chuteCut && (v.chute || 0) < 2
+  const chuteReady = v && !v.landed && (r.alt < 40000 || v.abort) && !v.chuteCut && (v.chute || 0) < 2
     && v.parts.some((p) => !p.gone && !p.ripped && getPart(p.defId).chute)
     && !v.parts.some((p) => !p.gone && !p.fired && getPart(p.defId).decoupler && !getPart(p.defId).entrySep);
   if (chuteReady) wants.push(['chute', 'Chutes', () => cmd('chute')]);
