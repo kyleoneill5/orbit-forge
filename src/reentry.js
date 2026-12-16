@@ -57,7 +57,7 @@ export function heatStep(v, atm, vxRel, vyRel, dt) {
   // Only hypersonic flow ionises: no glow at subsonic or low supersonic speeds even in thick air.
   const vAir = Math.hypot(vxRel, vyRel);
   // On this small planet orbital speed is ~1.75 km/s, so the glow starts near 1.3 km/s (Mach ~25 scaled).
-  v.plasma = Math.min(1, flux / RE.plasmaFlux) * Math.min(1, Math.max(0, (vAir - 1250) / 300));
+  v.plasma = Math.min(1, flux / RE.plasmaFlux) * Math.min(1, Math.max(0, (vAir - 1400) / 250));
   const nose = { x: Math.cos(v.angle), y: Math.sin(v.angle) };
   const right = { x: Math.sin(v.angle), y: -Math.cos(v.angle) };
   // Flow comes from the direction of travel. In the vessel frame (x right, y nose):
