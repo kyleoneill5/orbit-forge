@@ -9,6 +9,7 @@ import { loadSave, writeSave, applyOwner, SECRET_IDS, secretOpen } from './save.
 import { MISSIONS, missionAvailable, evaluateFlight } from './missions.js';
 import { PLANETS } from './solar.js';
 import { createRenderer } from './render2d.js';
+import { AudioBus } from './audio.js';
 
 const canvas = document.getElementById('view');
 const ui = document.getElementById('ui');
@@ -158,11 +159,13 @@ function showSettings(back) {
       writeSave(state.save);
       b.innerHTML = label + ': ' + (s[key] ? 'On' : 'Off');
       if (key === 'realistic' && state.sim) state.sim.realistic = s.realistic;
+      if (key === 'sound') { audio.unlock(); audio.applySettings(); }
     }, 'wide');
     return b;
   };
   body.append(el('p', { class: 'note', text: 'Hover is on by default. Realistic landings use the real minimum throttle, so the booster cannot hover and you must time a hoverslam.' }));
   body.append(toggle('Realistic landings', 'realistic', 'toggle-realistic'));
+  body.append(toggle('Sound', 'sound', 'toggle-sound'));
   body.append(toggle('Camera shake', 'shake', 'toggle-shake'));
   const qual = btn('Graphics: ' + s.quality, 'quality', () => {
     const order = ['high', 'medium', 'low'];
@@ -897,6 +900,7 @@ function frame(now) {
     hudTick += dt;
     if (hudTick > 0.08) { hudTick = 0; updateHud(); reviewProgress(); }
   }
+  try { audio.tick(state, dt); } catch (e) { if (!frame.audioErr) { frame.audioErr = true; console.warn('audio', e); } }
   renderer.render(state, state.paused ? 0 : dt);
   requestAnimationFrame(frame);
 }
@@ -909,7 +913,11 @@ const rocket = params.get('rocket');
 if (rocket && BLUEPRINTS.some((b) => b.id === rocket)) { openBuilder(true, rocket); }
 else showTitle();
 
-window.__OF = { state, showTitle, openBuilder, startFlight, renderer, switchCraft };
+// Sound: real launch recordings mixed with Web Audio. iOS only starts audio inside a user gesture.
+const audio = new AudioBus({ get sound() { return state.save.settings.sound; }, get sfx() { return state.save.settings.sfx; } }, import.meta.env.BASE_URL + 'audio/');
+for (const ev of ['pointerdown', 'touchstart', 'touchend', 'click', 'keydown']) window.addEventListener(ev, () => audio.unlock(), { capture: true, passive: true });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && audio.ctx && audio.started) audio.ctx.resume().catch(() => {}); });
+window.__OF = { audio, state, showTitle, openBuilder, startFlight, renderer, switchCraft };
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   // Network-first worker; a new build replaces the old cache on activate.
