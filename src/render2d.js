@@ -842,7 +842,8 @@ export function createRenderer(canvas) {
           inner.push([ax * u + nx * off, ay * u + ny * off]);
           outer.push([ax * u + nx * (off + th * taper), ay * u + ny * (off + th * taper)]);
         }
-        ctx.fillStyle = 'rgba(' + cs.join(',') + ',' + 0.55 * k * flick + ')';
+        const wc = [255, Math.round(120 + 50 * k), Math.round(60 + 50 * k)];
+        ctx.fillStyle = 'rgba(' + wc.join(',') + ',' + 0.6 * k * flick + ')';
         ctx.beginPath(); ctx.moveTo(inner[0][0], inner[0][1]);
         for (const q of inner) ctx.lineTo(q[0], q[1]);
         for (let i = outer.length - 1; i >= 0; i--) ctx.lineTo(outer[i][0], outer[i][1]);
@@ -851,23 +852,25 @@ export function createRenderer(canvas) {
         const len = Wd * (8 + 16 * k);
         const ymax = Math.max(inner[0][1], inner[N][1]);
         const wg = ctx.createLinearGradient(0, ymax, 0, ymax - len);
-        wg.addColorStop(0, 'rgba(' + cs.join(',') + ',' + 0.2 * k * flick + ')');
+        wg.addColorStop(0, 'rgba(255,' + Math.round(110 + 40 * k) + ',70,' + 0.22 * k * flick + ')');
         wg.addColorStop(0.3, 'rgba(255,110,150,' + 0.06 * k + ')');
         wg.addColorStop(1, 'rgba(200,80,255,0)');
         ctx.fillStyle = wg;
+        ctx.filter = 'blur(' + Math.max(2, Math.round(Wd * 1.2 * V.s * boost)) + 'px)';
         ctx.beginPath(); ctx.moveTo(inner[0][0], inner[0][1]);
         for (const q of inner) ctx.lineTo(q[0], q[1]);
         const mx = (inner[0][0] + inner[N][0]) / 2;
         ctx.lineTo(mx + (inner[N][0] - mx) * 0.35, inner[N][1] - len);
         ctx.lineTo(mx + (inner[0][0] - mx) * 0.35, inner[0][1] - len);
         ctx.closePath(); ctx.fill();
+        ctx.filter = 'none';
         // A soft continuous halo, and a white-hot line right at the shock where it is hottest.
         for (let i = 1; i < N; i++) {
           const q = inner[i];
-          drawGlow(ctx, q[0] + nx * th * 0.4, q[1] + ny * th * 0.4, Wd * (1.8 + 1.4 * k), cs, 0.16 * k);
+          drawGlow(ctx, q[0] + nx * th * 0.4, q[1] + ny * th * 0.4, Wd * (1.8 + 1.4 * k), wc, 0.18 * k);
         }
         if (k > 0.3) {
-          ctx.strokeStyle = 'rgba(255,248,235,' + Math.min(0.85, (k - 0.3) * 1.4) * flick + ')';
+          ctx.strokeStyle = 'rgba(255,205,165,' + Math.min(0.8, (k - 0.3) * 1.3) * flick + ')';
           ctx.lineWidth = Wd * 0.22; ctx.lineCap = 'round';
           ctx.beginPath(); for (let i = 1; i < N; i++) { const q = inner[i]; const x = q[0] + nx * th * 0.25, y = q[1] + ny * th * 0.25; if (i === 1) ctx.moveTo(x, y); else ctx.lineTo(x, y); } ctx.stroke();
         }
