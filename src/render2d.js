@@ -931,9 +931,18 @@ export function createRenderer(canvas) {
         frame(v.x, v.y, va, boost);
       } else {
 
-        // Bow shock cap on the windward side.
-        ctx.fillStyle = 'rgba(' + cs.join(',') + ',' + 0.6 * k * flick + ')';
-        ctx.beginPath(); ctx.ellipse(0, lead * 0.92, R * (1.05 + 0.15 * k), T * (0.35 + 0.25 * k), 0, 0, Math.PI); ctx.fill();
+        // Bow shock cap on the windward side: a soft envelope hugging the leading surface (no filled
+        // ellipse, which read as a hard detached white blade on a long body flying nose- or engines-first).
+        {
+          const nC = Math.max(3, Math.min(9, Math.round(R / Math.max(T * 0.6, 0.5)) + 2));
+          for (let i = 0; i < nC; i++) {
+            const u = nC === 1 ? 0 : -1 + 2 * (i + 0.5) / nC;
+            const edge = 1 - u * u;
+            const cy = lead * (0.78 + 0.1 * edge);
+            drawGlow(ctx, u * R * 0.95, cy, T * (0.9 + 0.5 * k) + R * 0.12, [255, 150, 80], 0.28 * k * flick * (0.4 + 0.6 * edge));
+            drawGlow(ctx, u * R * 0.9, lead * 0.8, T * (0.55 + 0.3 * k) + R * 0.06, [255, 225, 190], 0.3 * k * flick * (0.3 + 0.7 * edge));
+          }
+        }
         const nG = Math.max(1, Math.min(5, Math.round(R / Math.max(T, 0.5))));
         for (let i = 0; i < nG; i++) {
           const gx = nG === 1 ? 0 : (-1 + 2 * (i + 0.5) / nG) * R * 0.9;
