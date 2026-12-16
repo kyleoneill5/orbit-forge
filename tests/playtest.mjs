@@ -769,9 +769,11 @@ async function sectionSaturn(browser, device) {
   // Liftoff: all five F-1s lit, centre engine still on.
   await p.waitFor(() => window.__OF.state.sim.t > 6, null, 120000);
   // Frame all 111 m, escape tower included.
-  await p.page.evaluate(() => { window.__OF.state.zoom = 1.7; }); await sleep(500);
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1.15; }); await sleep(500);
   await p.shot('saturn-liftoff');
   let f = await p.fs();
+  const chuteBtn = await p.page.locator(p.sel('chute')).count();
+  check(device, area, 'no Chutes button on the stacked ascent', chuteBtn === 0, 'chute buttons ' + chuteBtn);
   check(device, area, 'liftoff on the S-IC F-1 cluster', f.lit.includes('engine-f1-5') && f.alt > 10, f.lit.join('+'));
   await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
   for (let i = 0; i < 3; i++) await p.press('warp-up');

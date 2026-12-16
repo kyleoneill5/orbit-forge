@@ -787,8 +787,10 @@ export function createRenderer(canvas) {
     // Re-entry plasma: a shock layer on the windward face, orange when it first lights and white-hot
     // at peak heating, trailing an ionised wake far behind the vehicle.
     const pk = v.plasma || 0;
-    if (pk > 0.02 && atm.frac > 0.00005) {
-      const k = clamp(pk, 0, 1);
+    if (pk > 0.02 && atm.frac > 0) {
+      // Colour follows the heating; brightness rises quickly so a large ship's sheath reads as clearly
+      // as a capsule's from the first faint glow at the top of the atmosphere.
+      const k = clamp(Math.sqrt(clamp(pk, 0, 1)) * 1.1, 0, 1);
       const va = Math.atan2(v.vy, v.vx);
       screenSpace();
       frame(v.x, v.y, va, boost);
