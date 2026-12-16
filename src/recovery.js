@@ -621,14 +621,24 @@ function thrustMass(v) {
   return { thrust, mass };
 }
 
+/**
+ * Propellant kept for a propulsive landing: flip, landing burn and a generous hover margin for a human
+ * flying it by hand (about 8% of Starship's tanks, 1.3x dry mass), capped at 10% of tank capacity for
+ * small craft. 0.15x dry mass (0.9% on Starship) left no margin at all.
+ */
+export function landingReserve(v) {
+  const live = v.parts.filter((p) => !p.gone);
+  const dry = live.reduce((t, p) => t + (getPart(p.defId).dry || 0), 0);
+  const cap = live.reduce((t, p) => t + (p.fuelMax || 0), 0);
+  return Math.min(dry * 1.3, cap * 0.1);
+}
+
 /** Propulsive landers: stop the deorbit burn before it eats the landing reserve. */
 function deorbitFloorHit(v) {
   const live = v.parts.filter((p) => !p.gone);
   if (live.some((p) => getPart(p.defId).shield)) return false;
   if (!live.some((p) => getPart(p.defId).belly)) return false;
-  const dry = live.reduce((t, p) => t + (getPart(p.defId).dry || 0), 0);
-  const fuel = live.reduce((t, p) => t + (p.fuel || 0), 0);
-  return fuel <= dry * 0.4;
+  return live.reduce((t, p) => t + (p.fuel || 0), 0) <= landingReserve(v);
 }
 
 /** Before entry, a reusable vehicle dumps the propellant it will not need, keeping a landing reserve. */
@@ -637,11 +647,8 @@ function ventExcess(sim, v) {
   if (v.parts.some((p) => !p.gone && getPart(p.defId).shield)) return;
   const dry = v.parts.reduce((t, p) => t + (p.gone ? 0 : getPart(p.defId).dry || 0), 0);
   const fuel = v.parts.reduce((t, p) => t + (p.gone ? 0 : p.fuel || 0), 0);
-  // Landing reserve: a propulsive landing (flip, landing burn, hover margin) needs roughly a tenth of the
-  // dry mass in propellant plus margin; 0.15 left Starship with 0.9% and no margin. Vehicles that come down
-  // without engines doing the landing keep the old light figure.
   const bellyShip = v.parts.some((q) => !q.gone && getPart(q.defId).belly);
-  const keep = dry * (bellyShip ? 0.4 : 0.15);
+  const keep = bellyShip ? landingReserve(v) : dry * 0.15;
   if (fuel <= keep * 1.05) return;
   const k = keep / fuel;
   for (const p of v.parts) if (!p.gone && p.fuel) p.fuel *= k;
