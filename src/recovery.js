@@ -554,10 +554,10 @@ export function guideReturn(sim, opt = {}) {
     input.point = s.retro;
     const aligned = Math.abs(((v.angle - s.retro + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 0.08;
     if (s.alt < (body.atmHeight || 0)) { v.ret.phase = 'entry'; }
-    else if (peri > targetPeri) {
+    else if (peri > targetPeri && !(peri <= 30000 && deorbitFloorHit(v))) {
       if (aligned) { if (engines) input.throttle = 1; else v.dracoThrottle = 1; }
       return { done: false, phase: 'deorbit', peri };
-    } else { input.throttle = 0; v.dracoThrottle = 0; v.ret.phase = 'coast'; sim.notes.push({ t: sim.t, text: 'Deorbit burn complete' }); sim.log.notes.push('Deorbit burn complete'); ventExcess(sim, v); }
+    } else { input.throttle = 0; v.dracoThrottle = 0; v.ret.phase = 'coast'; if (peri > targetPeri + 1000) { sim.notes.push({ t: sim.t, text: 'Deorbit burn cut short: keeping landing reserve' }); sim.log.notes.push('Deorbit burn cut short: keeping landing reserve'); } sim.notes.push({ t: sim.t, text: 'Deorbit burn complete' }); sim.log.notes.push('Deorbit burn complete'); ventExcess(sim, v); }
   }
   input.throttle = 0;
   v.dracoThrottle = 0;
@@ -621,13 +621,27 @@ function thrustMass(v) {
   return { thrust, mass };
 }
 
+/** Propulsive landers: stop the deorbit burn before it eats the landing reserve. */
+function deorbitFloorHit(v) {
+  const live = v.parts.filter((p) => !p.gone);
+  if (live.some((p) => getPart(p.defId).shield)) return false;
+  if (!live.some((p) => getPart(p.defId).belly)) return false;
+  const dry = live.reduce((t, p) => t + (getPart(p.defId).dry || 0), 0);
+  const fuel = live.reduce((t, p) => t + (p.fuel || 0), 0);
+  return fuel <= dry * 0.4;
+}
+
 /** Before entry, a reusable vehicle dumps the propellant it will not need, keeping a landing reserve. */
 function ventExcess(sim, v) {
   v.ret.vented = true;
   if (v.parts.some((p) => !p.gone && getPart(p.defId).shield)) return;
   const dry = v.parts.reduce((t, p) => t + (p.gone ? 0 : getPart(p.defId).dry || 0), 0);
   const fuel = v.parts.reduce((t, p) => t + (p.gone ? 0 : p.fuel || 0), 0);
-  const keep = dry * 0.15;
+  // Landing reserve: a propulsive landing (flip, landing burn, hover margin) needs roughly a tenth of the
+  // dry mass in propellant plus margin; 0.15 left Starship with 0.9% and no margin. Vehicles that come down
+  // without engines doing the landing keep the old light figure.
+  const bellyShip = v.parts.some((q) => !q.gone && getPart(q.defId).belly);
+  const keep = dry * (bellyShip ? 0.4 : 0.15);
   if (fuel <= keep * 1.05) return;
   const k = keep / fuel;
   for (const p of v.parts) if (!p.gone && p.fuel) p.fuel *= k;
