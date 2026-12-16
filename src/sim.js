@@ -505,7 +505,9 @@ function jettisonTrunk(sim, v) {
   if (!ts) return;
   // Anything still below the trunk (the second stage) goes with it.
   ts.fired = true;
+  const n0 = sim.vessels.length;
   splitVessel(sim, v);
+  for (const nv of sim.vessels.slice(n0)) { nv.debrisName = nv.parts.some((p) => p.defId === 'tank-upper') ? 'Second stage' : 'Trunk'; nv.landLogged = true; nv.flew = false; }
   note(sim, 'Trunk jettisoned');
 }
 
@@ -1036,6 +1038,12 @@ function integrateVessel(sim, v, dt, isActive) {
     }
   }
 
+  // Under open canopies the capsule swings to hang beneath them (nose toward the chutes).
+  if (chute > 0 && Math.hypot(v.vx, v.vy) > 2) {
+    const want = Math.atan2(-v.vy, -v.vx);
+    let da = want - v.angle; da = Math.atan2(Math.sin(da), Math.cos(da));
+    v.angVel += (da * 1.6 - v.angVel * 1.8) * Math.min(1, chute / 200) * dt;
+  }
   // RCS and wheels.
   if ((inp ? inp.rcs : false) || !isActive) {
     const use = inp ? stick : 0;
@@ -1144,7 +1152,7 @@ function collide(sim, v, body, props) {
   if (v.chute) limit = 11;
   if (kind === 'ocean' && !pad) limit = v.chute && v.parts.some((p) => !p.gone && getPart(p.defId).shield) ? 12 : 3;
   if (vn < -limit) {
-    explode(sim, v, kind === 'ocean' ? 'Lost at sea' : 'Hard landing');
+    explode(sim, v, v.debrisName ? v.debrisName + ' impact' : kind === 'ocean' ? 'Lost at sea' : 'Hard landing');
     return;
   }
   const target = groundR + clear;

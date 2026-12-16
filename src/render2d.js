@@ -180,6 +180,7 @@ export function createRenderer(canvas) {
     ctx.rotate(-(ang - V.up));
     ctx.scale(V.s * scale, -V.s * scale);
   }
+  function wrapAng(a) { return ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; }
   function screenSpace() { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
 
   // —— Particles ——
@@ -627,7 +628,9 @@ export function createRenderer(canvas) {
         info.chute = up; info.chuteCount = d.chuteCount || 1; info.ripped = !!p.ripped;
         info.infl = Math.min(1, Math.max(0.15, (v.chuteT ?? 99) / 4)); info.chuteKind = kind;
         // Canopies stream up the airflow, not along the capsule.
-        info.chuteLean = v.flowLocal ? Math.atan2(-v.flowLocal.x, -v.flowLocal.y) : 0;
+        // World direction behind the capsule (opposite its air-relative motion), expressed in this part's frame.
+        const behind = Math.hypot(v.vx, v.vy) > 0.5 ? Math.atan2(-v.vy, -v.vx) : v.angle;
+        info.chuteLean = -flip * (wrapAng(behind - v.angle) - rot);
       }
       if (d.shape === 'interstage') {
         const parent = byUid.get(p.parent);
@@ -769,7 +772,7 @@ export function createRenderer(canvas) {
       const k = clamp(pk, 0, 1);
       const va = Math.atan2(v.vy, v.vx);
       screenSpace();
-      frame(v.x, v.y, va - Math.PI / 2, boost);
+      frame(v.x, v.y, va, boost);
       const gw = Number.isFinite(geo.w) ? geo.w : Number.isFinite(geo.maxX - geo.minX) ? geo.maxX - geo.minX : geo.h * 0.4;
       const R = Math.max(gw, Math.min(geo.h, gw * 1.6)) * 0.5;
       const lead = Math.min(geo.h, gw * 1.6) * 0.5 + R * 0.12;
