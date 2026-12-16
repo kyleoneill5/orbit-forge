@@ -1193,7 +1193,7 @@ function collide(sim, v, body, props) {
       if (firstTouch) {
         v.landLogged = true;
         v.landAlt = Math.hypot(v.x, v.y) - body.radius;
-        sim.fx.push({ type: 'land', x: v.x, y: v.y, soi: v.soi, kind, r: groundR });
+        sim.fx.push({ type: 'land', x: v.x, y: v.y, soi: v.soi, kind, r: groundR, soft: !!v.chute });
         if (kind === 'ocean') { v.splashed = true; note(sim, 'Splashdown'); } else note(sim, kind === 'barge' ? 'Landed on drone ship Of Course I Still Love You' : kind === 'pad' ? 'Landed at the zone' : `Landed on ${body.name}`);
       }
     }
