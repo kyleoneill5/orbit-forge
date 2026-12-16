@@ -501,14 +501,14 @@ function toggleNose(sim, v) {
 }
 
 function jettisonTrunk(sim, v) {
-  const ts = v.parts.find((p) => !p.gone && !p.fired && p.defId === 'trunk-sep');
+  const ts = v.parts.find((p) => !p.gone && !p.fired && getPart(p.defId).entrySep);
   if (!ts) return;
   // Anything still below the trunk (the second stage) goes with it.
   ts.fired = true;
   const n0 = sim.vessels.length;
   splitVessel(sim, v);
-  for (const nv of sim.vessels.slice(n0)) { nv.debrisName = nv.parts.some((p) => p.defId === 'tank-upper') ? 'Second stage' : 'Trunk'; nv.landLogged = true; nv.flew = false; }
-  note(sim, 'Trunk jettisoned');
+  for (const nv of sim.vessels.slice(n0)) { nv.debrisName = nv.parts.some((p) => p.defId === 'tank-upper') ? 'Second stage' : getPart(ts.defId).entrySep; nv.landLogged = true; nv.flew = false; }
+  note(sim, getPart(ts.defId).entrySep + ' jettisoned');
 }
 
 function cycleEngines(v) {
@@ -1085,12 +1085,13 @@ function integrateVessel(sim, v, dt, isActive) {
       if (d.command || v.parts.filter((q) => !q.gone).length <= 1) { explode(sim, v, 'Burned up: ' + d.name); break; }
       p.gone = true;
       for (const c of v.parts) if (c.parent === p.uid) c.parent = null;
-      note(sim, d.name + ' burned up');
+      if (v === activeVessel(sim)) note(sim, d.name + ' burned up');
       sim.fx.push({ type: 'explosion', x: v.x, y: v.y, soi: v.soi, big: false });
     }
     if (!v.exploded && !v.landed) {
       const crewed = v.parts.some((p) => !p.gone && (getPart(p.defId).command || 0) >= 3);
-      const why = gLoadStep(v, (fx - gx0) / props.m, (fy - gy0) / props.m, dt, crewed);
+      const structLim = v.parts.reduce((m, p) => (p.gone ? m : Math.min(m, getPart(p.defId).maxG || 45)), 45);
+      const why = gLoadStep(v, (fx - gx0) / props.m, (fy - gy0) / props.m, dt, crewed, structLim);
       if (why && atm.rho > 0) explode(sim, v, why);
     } else if (v.landed) v.gLoad = 1;
     const vr2 = (v.vx * v.x + v.vy * v.y) / r;
@@ -1188,6 +1189,7 @@ function collide(sim, v, body, props) {
         profile: v.profile,
         name: v.name,
       });
+      if (v.chute && !v.chuteCut && v.parts.some((p) => !p.gone && getPart(p.defId).chute)) { v.chuteCut = true; note(sim, kind === 'ocean' ? 'Mains cut away' : 'Canopies released'); }
       if (firstTouch) {
         v.landLogged = true;
         v.landAlt = Math.hypot(v.x, v.y) - body.radius;

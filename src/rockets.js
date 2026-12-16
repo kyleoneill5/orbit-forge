@@ -147,6 +147,9 @@ export function buildSaturnV() {
   const k = stackBuilder('Saturn V');
   k.setRoot('les');
   const cm = k.below('apollo-cm');
+  k.onto(cm, 'apollo-drogues', 'left');
+  k.onto(cm, 'apollo-mains', 'right');
+  k.below('sep-cmsm');
   const sm = k.below('apollo-sm');
   k.below('engine-sps');
   k.below('sep-csm');
@@ -175,6 +178,7 @@ export function buildSaturnV() {
   st('engine-j2').stage = s2;
   st('sep-csm').stage = s2 + 1;
   st('engine-sps').stage = s2 + 1;
+  st('sep-cmsm').stage = s2 + 2; // fired by the return autopilot (or the button) just before entry
   build.badge = 'Three stages, eleven engines, 111 m';
   return build;
 }

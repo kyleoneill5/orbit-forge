@@ -1037,6 +1037,18 @@ export function drawPart(ctx, p, d, info) {
           ctx.restore();
         }
       }
+      if (info.collapsed) {
+        // Released canopies lie deflated beside the capsule, risers trailing back to it.
+        const gy = info.bottom ?? -h;
+        const n = info.chuteCount || 1;
+        for (let i = 0; i < n; i++) {
+          const cx = w * (2.2 + i * 2.6); const cw = w * 2.4;
+          ctx.fillStyle = i % 2 ? 'rgba(232,117,46,0.9)' : 'rgba(240,238,232,0.92)';
+          ctx.beginPath(); ctx.moveTo(cx - cw / 2, gy); ctx.quadraticCurveTo(cx, gy + w * 0.9, cx + cw / 2, gy); ctx.closePath(); ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(230,230,230,0.5)'; ctx.lineWidth = 0.05;
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(w * 1.2, gy + 0.1); ctx.stroke();
+      }
       ctx.fillStyle = cylGrad(ctx, w, [200, 200, 196], 0.12);
       ctx.beginPath(); ctx.ellipse(0, -h / 2, w / 2, h, 0, 0, Math.PI); ctx.fill();
       break;

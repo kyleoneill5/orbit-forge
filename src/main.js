@@ -642,9 +642,12 @@ function updateHud(force) {
   }
   const noseP = v && v.parts.find((p) => !p.gone && getPart(p.defId).nose);
   if (noseP) wants.push(['nose', noseP.open ? 'Close nose' : 'Open nose', () => cmd('nose')]);
-  const freeCap = v && v.parts.some((p) => !p.gone && getPart(p.defId).superDraco) && !v.parts.some((p) => !p.gone && !p.fired && p.defId === 'dragon-sep');
-  if (freeCap && v.parts.some((p) => !p.gone && !p.fired && p.defId === 'trunk-sep')) wants.push(['trunk', 'Drop trunk', () => cmd('trunk')]);
-  if (freeCap && !v.landed && !v.abort && (r.alt > 60000 || state.returning)) wants.push(['return', state.returning ? 'Returning…' : 'Return home', () => { state.returning = !state.returning; state.auto = false; state.recover = false; if (v.ret && !state.returning) v.ret = null; }]);
+  const freeCap = v && v.parts.some((p) => !p.gone && getPart(p.defId).shield && getPart(p.defId).command) && !v.parts.some((p) => !p.gone && !p.fired && (p.defId === 'dragon-sep' || p.defId === 'sep-csm'));
+  const entrySep = v && v.parts.find((p) => !p.gone && !p.fired && getPart(p.defId).entrySep);
+  if (freeCap && entrySep) wants.push(['trunk', 'Drop ' + getPart(entrySep.defId).entrySep.toLowerCase(), () => cmd('trunk')]);
+  // Reusable tiled ships (Starship, the spaceplane) fly home on their own once they are alone.
+  const tiledShip = v && v.parts.some((p) => !p.gone && getPart(p.defId).belly) && !v.parts.some((p) => !p.gone && !p.fired && getPart(p.defId).decoupler);
+  if ((freeCap || tiledShip) && !v.landed && !v.abort && (r.alt > 60000 || state.returning)) wants.push(['return', state.returning ? 'Returning…' : 'Return home', () => { state.returning = !state.returning; state.auto = false; state.recover = false; if (v.ret && !state.returning) v.ret = null; }]);
   wants.push(['rcs', 'RCS ' + (sim.input.rcs ? 'on' : 'off'), () => cmd('rcs')]);
   const sig = wants.map((w) => w[0] + w[1]).join('|') + (state.recover ? 'R' : '') + (state.returning ? 'T' : '');
   if (extra && (force || extra.dataset.sig !== sig)) {

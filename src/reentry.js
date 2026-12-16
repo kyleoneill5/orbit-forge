@@ -13,7 +13,8 @@ export const RE = {
   K: 3e-3, // W/m^2 per (sqrt(kg/m^3) * (m/s)^3)
   wake: 0.06, // fraction of the windward flux reaching leeward parts
   ablatorPerM2: 2.2e8, // J of ablation per m^2 of a full-strength shield
-  bellyPerM2: 1.8e7, // reusable tiles: they radiate instead of ablating, modelled as a large budget
+  bellyPerM2: 2e9, // reusable tiles re-radiate instead of ablating: a budget no normal entry exhausts
+  tileMaxFlux: 3.0e6, // W/m^2 the tiles can reject; a steep, fast entry overwhelms them
   crewG: 7.5, // a crewed capsule is crushed above this sustained g-load
   structG: 45, // anything breaks up above this
   crushHold: 1.0, // seconds above the limit before it breaks
@@ -73,6 +74,8 @@ export function heatStep(v, atm, vxRel, vyRel, dt) {
   }
   const burned = [];
   let hot = 0;
+  // A tiled vehicle flying belly-first shelters its flaps, engines and wings in the lee of its tiles.
+  const tiled = Math.abs(fx) > 0.5 && live.some((p) => getPart(p.defId).belly);
   for (const p of live) {
     initThermal(p);
     const d = getPart(p.defId);
@@ -82,14 +85,14 @@ export function heatStep(v, atm, vxRel, vyRel, dt) {
     // Windward parts take the full flux on their exposed face; the rest sit in the wake.
     const windward = p._lead >= smax - 1.2 || (Math.abs(fx) > 0.6 && p._lead >= smax - Math.max(2, d.w));
     const face = d.w * (Math.abs(fy) * d.w * 0.78 + Math.abs(fx) * Math.min(d.h, 40) * 0.5);
-    let q = flux * face * (windward ? 1 : RE.wake) * dt;
+    let q = flux * face * (windward && !(tiled && !d.belly) ? 1 : RE.wake) * dt;
     // Which way does this part's shield face? Capsule shields face aft (-y), belly tiles face sideways.
     let cover = 0;
     if (d.shield) cover = Math.max(0, -fy);
     if (d.belly) cover = Math.max(cover, Math.abs(fx) * 0.9 + Math.max(0, -fy) * 0.3);
     if (cover > 0 && p.abl > 0 && q > 0) {
       // An ablator can only carry away so much flux; a steep, fast pulse overwhelms it.
-      const cap = RE.shieldMaxFlux * face * dt;
+      const cap = (d.shield ? RE.shieldMaxFlux : RE.tileMaxFlux) * face * dt;
       const take = Math.min(p.abl, q * 0.95 * Math.min(1, cover * 1.25), cap);
       p.abl -= take;
       q -= take;
@@ -98,9 +101,12 @@ export function heatStep(v, atm, vxRel, vyRel, dt) {
     // Radiate to space.
     const rad = SIGMA * 0.8 * (p.temp ** 4 - 250 ** 4) * partArea(d) * dt / (m * th.cp);
     p.temp = Math.max(250, p.temp - rad);
+    // Heat soaks inward and the skin cools between pulses: without new heating it settles back to
+    // ambient within a minute or so (in vacuum and in slow, thick air alike).
+    if (q < 1e-9 * dt + 1e-6) p.temp += (290 - p.temp) * Math.min(1, dt / 20);
     // A shield's high temperature rating only holds while ablator is left.
     const maxT = d.shield && !(p.abl > 0) ? Math.min(th.maxTemp, 1250) : th.maxTemp;
-    p.heatFrac = (p.temp - 290) / (maxT - 290);
+    p.heatFrac = Math.max(0, (p.temp - 290) / (maxT - 290));
     if (p.heatFrac > hot) hot = p.heatFrac;
     if (p.temp > maxT && spd > 150) burned.push(p);
   }
@@ -111,11 +117,11 @@ export function heatStep(v, atm, vxRel, vyRel, dt) {
 }
 
 /** Track g-load from aero + thrust forces; returns a reason string if the vessel is crushed. */
-export function gLoadStep(v, ax, ay, dt, crewed) {
+export function gLoadStep(v, ax, ay, dt, crewed, structLimit = RE.structG) {
   const g = Math.hypot(ax, ay) / G0;
   v.gLoad = v.gLoad == null ? g : v.gLoad + (g - v.gLoad) * Math.min(1, dt * 8);
   if (!(v.maxG > v.gLoad)) v.maxG = v.gLoad;
-  const lim = crewed ? RE.crewG : RE.structG;
+  const lim = crewed ? Math.min(RE.crewG, structLimit) : structLimit;
   if (v.gLoad > lim) v.gOver = (v.gOver || 0) + dt; else v.gOver = 0;
   if (v.gOver > RE.crushHold) return crewed ? 'Crushed at ' + v.gLoad.toFixed(0) + ' g' : 'Broke up at ' + v.gLoad.toFixed(0) + ' g';
   return null;
@@ -165,7 +171,7 @@ export function deployChutes(v, airSpeed) {
 
 /** Drag area from parachutes in their current state. */
 export function chuteDrag(v) {
-  if (!v.chute) return 0;
+  if (!v.chute || v.chuteCut) return 0;
   const parts = v.parts.filter((p) => !p.gone && !p.ripped && getPart(p.defId).chute);
   const hasDrogue = v.parts.some((p) => !p.gone && getPart(p.defId).chute && chuteKind(getPart(p.defId)) === 'drogue');
   let a = 0;

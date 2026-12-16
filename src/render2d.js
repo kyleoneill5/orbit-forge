@@ -625,7 +625,8 @@ export function createRenderer(canvas) {
         const kind = d.chuteKind || (p.defId === 'drogue' ? 'drogue' : 'main');
         const anyDrogue = v.parts.some((q) => !q.gone && getPart(q.defId).chuteKind === 'drogue');
         const up = !v.chute ? 0 : !d.chuteKind ? v.chute : kind === 'drogue' ? (v.chute === 1 || !anyDrogue ? 1 : 0) : (v.chute >= 2 ? 2 : 0);
-        info.chute = up; info.chuteCount = d.chuteCount || 1; info.ripped = !!p.ripped;
+        info.chute = v.chuteCut ? 0 : up; info.chuteCount = d.chuteCount || 1; info.ripped = !!p.ripped;
+        info.collapsed = !!v.chuteCut && kind === 'main' && !p.ripped;
         info.infl = Math.min(1, Math.max(0.15, (v.chuteT ?? 99) / 4)); info.chuteKind = kind;
         // Canopies stream up the airflow, not along the capsule.
         // World direction behind the capsule (opposite its air-relative motion), expressed in this part's frame.
