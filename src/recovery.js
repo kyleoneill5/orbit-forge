@@ -124,6 +124,9 @@ export function guideRecovery(sim, tgt, v = sim.vessels[sim.active], input = sim
   else if (tgt.deck != null) surface = Math.max(tgt.deck, Math.max(0, sampleHeight(body.terrain, tgt.angle)));
   else surface = Math.max(0, sampleHeight(body.terrain, rho));
   const h = alt - surface - (tgt.kind === 'tower' ? 0 : bottom);
+  // Booster returns run a bit faster than the clock until the landing burn.
+  const BK = RETURN_PACE.boostK;
+  v.retK = v._lb || h < 3000 ? 1 : h < 6000 ? 1 + (BK - 1) * (h - 3000) / 3000 : BK;
   const T = Math.max(1, maxThrust(v, atm.frac));
   const aT = T / G.m;
   const aMax = aT - g;
@@ -508,15 +511,37 @@ export function guideAbort(sim) {
  * Return from orbit: retro burn (main engine if any, else the Draco thrusters) down to the entry
  * perigee, close the nose, drop the trunk above the air, fly shield-first and bring out the chutes.
  */
+// Return pacing: returns are flown faster than the game clock (and belly-landing ships from a
+// steeper deorbit) so that deorbit burn to touchdown takes about 2-3 minutes of game time.
+export const RETURN_PACE = { shipPeri: -200000, shipK: 3, capK: 8.5, boostK: 1.9 };
+function tuneReturnPace(v, s) {
+  const live = v.parts.filter((p) => !p.gone);
+  const shielded = live.some((p) => getPart(p.defId).shield);
+  const belly = !shielded && live.some((p) => getPart(p.defId).belly);
+  v.retBelly = belly;
+  if (v.landed) { v.retK = 1; return; }
+  const gh = s.body.terrain ? sampleHeight(s.body.terrain, s.rho) : 0;
+  const h = s.alt - Math.max(0, gh);
+  if (belly) {
+    // Real time again from the flip / landing burn down.
+    v.retK = v.ret && v.ret.flip ? 1 : RETURN_PACE.shipK;
+  } else {
+    // Capsules: ease back to real time for the last stretch under the mains.
+    const K = RETURN_PACE.capK;
+    v.retK = h < 250 ? 1 : h < 900 ? 1 + (K - 1) * (h - 250) / 650 : K;
+  }
+}
+
 export function guideReturn(sim, opt = {}) {
   const v = sim.vessels[sim.active];
   if (!v || v.exploded) return { done: true };
   const s = capsuleState(sim, v);
+  tuneReturnPace(v, s);
   const body = s.body;
   const input = sim.input;
   input.sas = 'off';
   input.rcs = true;
-  const targetPeri = opt.peri ?? 30000;
+  const targetPeri = opt.peri ?? (v.retBelly ? RETURN_PACE.shipPeri : 30000);
   const eps = (v.vx * v.vx + v.vy * v.vy) / 2 - body.mu / s.r;
   const hm = v.x * v.vy - v.y * v.vx;
   const e = Math.sqrt(Math.max(0, 1 + (2 * eps * hm * hm) / (body.mu * body.mu)));

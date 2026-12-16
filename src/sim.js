@@ -1272,6 +1272,13 @@ function updateLog(sim) {
   }
 }
 
+/** Trajectory-speed factor for a craft on its way home (1 = normal). */
+function returnCompress(v) {
+  if (!v || v.exploded || v.landed || v.caught) return 1;
+  const k = v.retK || 1;
+  return k > 1 ? k : 1;
+}
+
 export function step(sim, dt) {
   if (!(dt > 0)) return;
   dt = Math.min(dt, 0.05);
@@ -1297,11 +1304,19 @@ export function step(sim, dt) {
     let n = 0;
     while (left > 1e-6 && n < 60) {
       const d = Math.min(h, left);
-      sim.t += d;
-      applyNode(sim);
-      for (let i = 0; i < sim.vessels.length; i++) {
-        const vessel = sim.vessels[i];
-        integrateVessel(sim, vessel, d, i === sim.active);
+      // Return time compression: a returning craft flies its trajectory COMP times faster than the
+      // game clock, so a return fits in a few minutes of game time. Its own substeps stay <= 1/120 s.
+      const kOf = new Map(sim.vessels.map((x) => [x, returnCompress(x)]));
+      const ks = [...kOf.values()];
+      const kmax = Math.max(1, ...ks);
+      const sub = Math.max(1, Math.ceil(kmax - 1e-9));
+      for (let q = 0; q < sub; q++) {
+        sim.t += d / sub;
+        applyNode(sim);
+        for (let i = 0; i < sim.vessels.length; i++) {
+          const vessel = sim.vessels[i];
+          integrateVessel(sim, vessel, (d / sub) * (kOf.get(vessel) ?? 1), i === sim.active);
+        }
       }
       left -= d;
       n++;
