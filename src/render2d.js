@@ -906,7 +906,7 @@ export function createRenderer(canvas) {
         // Fill each hull part within its own outline (the nose follows its ogive, not its bounding box,
         // so no glowing rectangle shows in the corners beside the tapered nose).
         for (const q of v.parts) {
-          if (q.gone || !/^(nose-ship|tank-ship|engine-ship)$/.test(q.defId)) continue;
+          if (q.gone || !/^(nose-ship|tank-ship)$/.test(q.defId)) continue; // engine section is mostly open bells: its box showed as a glowing rectangle behind them
           const qd = getPart(q.defId);
           const px = q.ox - geo.cx, py = q.oy - geo.cy, w = qd.w, h = qd.h;
           ctx.save();
