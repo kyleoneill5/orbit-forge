@@ -22,7 +22,7 @@ import path from 'node:path';
 const BASE = process.env.PLAYTEST_URL || 'http://localhost:4173/orbit-forge/';
 const OUT = process.env.PLAYTEST_OUT || 'playtest-shots';
 const DEVICES = (process.env.PLAYTEST_DEVICES || 'desktop,mobile').split(',').map((s) => s.trim());
-const PARTS = new Set((process.env.PLAYTEST_PARTS || 'unlock,builder,controls,staging,orbit,fleet,secrets,dragon,saturn').split(',').map((s) => s.trim()));
+const PARTS = new Set((process.env.PLAYTEST_PARTS || 'unlock,builder,controls,staging,orbit,fleet,secrets,dragon,saturn,reentry').split(',').map((s) => s.trim()));
 fs.mkdirSync(OUT, { recursive: true });
 
 const results = [];
@@ -768,14 +768,17 @@ async function sectionSaturn(browser, device) {
   await p.press('auto');
   // Liftoff: all five F-1s lit, centre engine still on.
   await p.waitFor(() => window.__OF.state.sim.t > 6, null, 120000);
-  await p.page.evaluate(() => { window.__OF.state.zoom = 0.45; }); await sleep(400);
+  // Frame all 111 m, escape tower included.
+  await p.page.evaluate(() => { window.__OF.state.zoom = 0.3; }); await sleep(500);
   await p.shot('saturn-liftoff');
   let f = await p.fs();
   check(device, area, 'liftoff on the S-IC F-1 cluster', f.lit.includes('engine-f1-5') && f.alt > 10, f.lit.join('+'));
   await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
   for (let i = 0; i < 3; i++) await p.press('warp-up');
   const ok1 = await p.waitFor(() => window.__OF.state.sim.log.notes.includes('Stage'), null, 900000);
-  await sleep(1500);
+  // Game time, not wall time: the J-2s light a beat after the ullage motors settle the propellant.
+  const tSt = (await p.fs()).t;
+  await p.waitFor((t0) => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return s.t > t0 + 8 || v.parts.some((q) => !q.gone && q.defId === 'engine-j2-5' && (q.thrNow || 0) > 0.05); }, tSt, 120000);
   f = await p.fs();
   await p.page.evaluate(() => { window.__OF.state.zoom = 1.4; }); await sleep(300);
   await p.shot('saturn-sii-ignition');
@@ -938,6 +941,51 @@ async function sectionDragon(browser, device) {
   }
 }
 
+// ——————————————————— Return from orbit: Starship and Apollo ———————————————————
+async function returnHome(p, device, area, name, zoomShip) {
+  if (await p.page.evaluate(() => window.__OF.state.screen === 'map')) await p.press('map');
+  await p.waitFor(() => window.__OF.state.screen === 'flight', null, 8000);
+  await p.press('return');
+  let d = await untilDragon(p, (x) => x.notes.includes('Deorbit burn complete'), 900000);
+  check(device, area, name + ': deorbit burn completes', d.notes.includes('Deorbit burn complete'), d.notes.slice(-3).join(' / '));
+  await maxWarp(p);
+  d = await untilDragon(p, (x) => x.plasma > 0.6, 1200000);
+  await p.page.evaluate((z) => { window.__OF.state.zoom = z; }, zoomShip); await sleep(700);
+  await p.shot(name.toLowerCase().replace(/\W+/g, '-') + '-reentry-plasma');
+  const hud = d.hud;
+  check(device, area, name + ': plasma sheath, g-load and heat on the HUD', d.plasma > 0.6 && /G-load/.test(hud) && /Heat|Shield/.test(hud), 'plasma ' + d.plasma.toFixed(2) + ' | ' + hud.slice(0, 140));
+  await maxWarp(p);
+  d = await untilDragon(p, (x) => x.landed, 1500000);
+  await p.page.evaluate((z) => { window.__OF.state.zoom = z * 1.5; }, zoomShip); await sleep(700);
+  await p.shot(name.toLowerCase().replace(/\W+/g, '-') + '-down');
+  return d;
+}
+
+async function sectionReentry(browser, device) {
+  const area = 'reentry';
+  {
+    const { ctx, p } = await openSession(browser, device);
+    await p.press('sandbox');
+    await flyToOrbit(p, device, 'colossus', area, {});
+    const d = await returnHome(p, device, area, 'Starship', 0.8);
+    check(device, area, 'Starship: belly-flop entry, flip and landing burn, down intact', d.landed && !d.exploded && d.notes.includes('Flip and landing burn'), d.notes.slice(-4).join(' / '));
+    check(device, area, 'Starship return: no console errors', p.errors.length === 0, p.errors.join(' | '));
+    await ctx.close();
+  }
+  {
+    const { ctx, p } = await openSession(browser, device);
+    await p.press('sandbox');
+    await flyToOrbit(p, device, 'saturn', area, {});
+    let d = await dragonState(p);
+    for (let i = 0; i < 4 && d.ids.includes('tank-sivb'); i++) { await p.press('stage'); await sleep(600); d = await dragonState(p); }
+    check(device, area, 'Apollo: CSM separates from the S-IVB', !d.ids.includes('tank-sivb') && d.ids.includes('apollo-cm'), d.ids.join(','));
+    d = await returnHome(p, device, area, 'Apollo CM', 2.5);
+    check(device, area, 'Apollo: SM jettisoned, drogues then mains, CM down intact', d.landed && !d.exploded && d.notes.includes('Service module jettisoned') && d.notes.includes('Mains deployed') && !d.ids.includes('apollo-sm'), d.notes.slice(-6).join(' / '));
+    check(device, area, 'Apollo return: no console errors', p.errors.length === 0, p.errors.join(' | '));
+    await ctx.close();
+  }
+}
+
 // ——————————————————— Run ———————————————————
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const t0 = Date.now();
@@ -956,6 +1004,7 @@ try {
     await run('secrets', sectionSecrets);
     await run('dragon', sectionDragon);
     await run('saturn', sectionSaturn);
+    await run('reentry', sectionReentry);
   }
 } finally {
   await browser.close();

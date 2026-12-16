@@ -198,7 +198,7 @@ tank({
 tank({
   id: 'tank-ship', name: 'Starship Hull', shape: 'tank-ship',
   blurb: 'The steel upper ship. Header volume included. 1,600 t methalox.',
-  w: 9, h: 38, dry: 76000, fuel: 1600000, fuelType: 'methalox', unlock: 'm-heavy', belly: 1,
+  w: 9, h: 38, dry: 76000, fuel: 1600000, fuelType: 'methalox', unlock: 'm-heavy', belly: 1, maxG: 8, // thin steel: buckles under a long high-g pulse
 });
 tank({ id: 'tank-header', name: 'Header Tank', blurb: 'A small reserved sip for the landing flip.', w: 2.2, h: 1.6, dry: 180, fuel: 4000, fuelType: 'methalox', unlock: 'm-dock', shape: 'tank-silver' });
 tank({ id: 'tank-hydro-s', name: 'Dew Bottle', blurb: 'A cold hydrogen sphere.', w: 2.2, h: 2.2, dry: 220, fuel: 600, fuelType: 'hydrolox', unlock: 'm-moon', shape: 'sphere' });
@@ -475,7 +475,7 @@ add({
 add({
   id: 'flap', name: 'Steel Flap', category: 'Aero', shape: 'flap',
   blurb: 'Holds a belly-down fall, then lets you flip.',
-  w: 3.6, h: 2.2, dry: 1400, flap: 1, wing: 0.3,
+  w: 3.6, h: 2.2, dry: 1400, flap: 1, wing: 0.3, belly: 0.5,
   nodes: sideNode(3.6, 2.2), unlock: 'm-high',
 });
 add({
@@ -692,7 +692,7 @@ add({
 });
 add({
   id: 'trunk-sep', name: 'Trunk Separation', category: 'Structure', shape: 'decoupler',
-  blurb: 'Lets the capsule leave its trunk before entry.', w: 3.7, h: 0.25, dry: 80, decoupler: 1,
+  blurb: 'Lets the capsule leave its trunk before entry.', w: 3.7, h: 0.25, dry: 80, decoupler: 1, entrySep: 'Trunk',
   nodes: stack(3.7, 0.25, false), unlock: 'm-pad',
 });
 add({
@@ -782,8 +782,26 @@ tank({
 add({
   id: 'apollo-cm', name: 'Apollo Command Module', category: 'Command', shape: 'apollo-cm',
   blurb: 'Three seats behind an ablative heat shield. Comes home under three main chutes.',
-  w: 3.9, h: 3.2, dry: 5560, command: 3, torque: 30000, battery: 400, shield: 1, chuteSet: 'apollo',
-  nodes: [node('bottom', 0, -1.6, 'down', 'stack'), node('top', 0, 1.6, 'up', 'stack')], unlock: 'm-heavy',
+  w: 3.9, h: 3.2, dry: 5560, command: 3, torque: 30000, battery: 400, shield: 1, chuteSet: 'apollo', rcs: 12, liftLD: 0.3,
+  nodes: [node('bottom', 0, -1.6, 'down', 'stack'), node('top', 0, 1.6, 'up', 'stack'),
+    node('left', -1.1, 0.9, 'left', 'radial'), node('right', 1.1, 0.9, 'right', 'radial')], unlock: 'm-heavy',
+});
+add({
+  id: 'sep-cmsm', name: 'CM/SM Separation', category: 'Structure', shape: 'decoupler',
+  blurb: 'Drops the service module just before entry.', w: 3.9, h: 0.2, dry: 60, decoupler: 1, entrySep: 'Service module',
+  nodes: stack(3.9, 0.2, false), unlock: 'm-heavy',
+});
+add({
+  id: 'apollo-drogues', name: 'Apollo Drogues', category: 'Aero', shape: 'chute',
+  blurb: 'Two 5 m drogues. Rated to about 230 m/s.',
+  w: 0.6, h: 0.35, dry: 40, chute: 0.3, chuteKind: 'drogue', chuteCount: 2, ripSpeed: 230,
+  nodes: [node('inner', 0, -0.18, 'down', 'radial')], unlock: 'm-heavy',
+});
+add({
+  id: 'apollo-mains', name: 'Apollo Mains', category: 'Aero', shape: 'chute',
+  blurb: 'Three 25 m ringsail mains. Rated to about 100 m/s.',
+  w: 0.8, h: 0.45, dry: 220, chute: 4.6, chuteKind: 'main', chuteCount: 3, ripSpeed: 100,
+  nodes: [node('inner', 0, -0.22, 'down', 'radial')], unlock: 'm-heavy',
 });
 add({
   id: 'les', name: 'Launch Escape System', category: 'Aero', shape: 'les',
