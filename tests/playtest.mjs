@@ -893,6 +893,9 @@ async function sectionDragon(browser, device) {
     d = await dragonState(p);
     await p.page.evaluate(() => { window.__OF.state.zoom = 3; }); await sleep(400); await p.shot('dragon-orbit-nose-open');
     check(device, area, 'orbit: nose cone opens', d.nose === true);
+    // flyToOrbit leaves the map open; steer from the flight view.
+    if (await p.page.evaluate(() => window.__OF.state.screen === 'map')) await p.press('map');
+    await p.waitFor(() => window.__OF.state.screen === 'flight', null, 8000);
     const before = await dragonState(p);
     await p.hold('right', 1500);
     const after = await dragonState(p);
