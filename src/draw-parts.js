@@ -1056,6 +1056,8 @@ export function drawPart(ctx, p, d, info) {
     case 'dragon-nose': {
       // Hinged nose cone: closed it caps the docking port; open it swings forward on its hinge.
       ctx.save();
+      // Closed, the cone sits flush on the capsule's shoulder: drop it slightly so no sky shows under its rim.
+      if (!info.open) ctx.translate(0, -h * 0.22);
       if (info.open) { ctx.translate(w * 0.45, -h / 2); ctx.rotate(-1.9); ctx.translate(-w * 0.45, h / 2); }
       ctx.beginPath();
       ctx.moveTo(-w / 2, -h / 2);

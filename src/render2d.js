@@ -763,8 +763,6 @@ export function createRenderer(canvas) {
           ctx.fillStyle = i % 2 ? 'rgba(232,117,46,0.92)' : 'rgba(242,240,234,0.95)';
           ctx.beginPath(); ctx.moveTo(cx - cw / 2, gy); ctx.quadraticCurveTo(cx - cw * 0.1, gy + cw * 0.28, cx + cw / 2, gy); ctx.closePath(); ctx.fill();
         }
-        ctx.strokeStyle = 'rgba(225,225,225,0.55)'; ctx.lineWidth = 0.06;
-        ctx.beginPath(); ctx.moveTo(gw2 * 0.6, geo.maxY - geo.cy - 0.5); ctx.lineTo(gw2 + 1.5, gy + 0.2); ctx.stroke();
       }
     }
     // SuperDraco abort plumes and Draco puffs from the capsule's side pods.
@@ -907,7 +905,7 @@ export function createRenderer(canvas) {
         ctx.fillStyle = tg;
         ctx.beginPath();
         for (const q of v.parts) {
-          if (q.gone || !/^(nose-ship|tank-ship|engine-ship|flap)/.test(q.defId)) continue;
+          if (q.gone || !/^(nose-ship|tank-ship|engine-ship)$/.test(q.defId)) continue;
           const qd = getPart(q.defId);
           ctx.rect(q.ox - geo.cx - qd.w / 2, q.oy - geo.cy - qd.h / 2, qd.w, qd.h);
         }
@@ -929,6 +927,22 @@ export function createRenderer(canvas) {
       }
     }
     ctx.globalCompositeOperation = 'source-over';
+    // Belly-side flaps sit inside the plasma: redraw them over the glow so they read as solid flaps, not faint outlines.
+    if ((v.plasma || 0) > 0.02 && atm.frac > 0) {
+      const rel2 = v.angle - Math.atan2(v.vy, v.vx);
+      if (geo.h > 20 && Math.abs(Math.sin(rel2)) > 0.5) {
+        for (const q of v.parts) {
+          if (q.gone || !/flap/.test(q.defId)) continue;
+          // both sides
+          const { rot, flip } = partFrameTransform(q);
+          ctx.setTransform(base);
+          ctx.translate(q.ox - geo.cx, q.oy - geo.cy);
+          ctx.rotate(rot);
+          ctx.scale(flip, 1);
+          drawPart(ctx, q, getPart(q.defId), { t, scorch: v.scorch });
+        }
+      }
+    }
     // Hook cable.
     if (v.hook && !v.hook.released) {
       screenSpace();
@@ -1029,10 +1043,13 @@ export function createRenderer(canvas) {
         const gx = (fx.x / r0) * rg; const gy = (fx.y / r0) * rg;
         const tx = -fx.y / r0; const ty = fx.x / r0;
         // A capsule settling under canopies at a few m/s only puffs a little dust (or spray at sea).
+        const sea = fx.kind === 'ocean';
         const nP = fx.soft ? 7 : 30; const spMax = fx.soft ? 3 : 16;
         for (let k = 0; k < nP; k++) {
           const side = Math.random() < 0.5 ? -1 : 1; const sp = (fx.soft ? 1.5 : 6) + Math.random() * spMax;
-          spawn(fx.kind === 'barge' || fx.kind === 'ocean' ? 'steam' : 'dust', gx, gy, tx * side * sp + (fx.x / r0) * Math.random() * 3, ty * side * sp + (fx.y / r0) * Math.random() * 3, 2 + Math.random() * 2, 3, 4, 0.7);
+          // At sea the spray spreads out low and to the sides and clears quickly, instead of hanging as a cloud over the capsule.
+          if (sea) spawn('steam', gx + tx * side * (1 + Math.random() * 3), gy, tx * side * sp * 1.3, ty * side * sp * 1.3 + (fx.y / r0) * Math.random() * 1.5, 0.9 + Math.random() * 0.7, 1.6, 1.6, 0.32);
+          else spawn(fx.kind === 'barge' ? 'steam' : 'dust', gx, gy, tx * side * sp + (fx.x / r0) * Math.random() * 3, ty * side * sp + (fx.y / r0) * Math.random() * 3, 2 + Math.random() * 2, 3, 4, 0.7);
         }
       }
     }
