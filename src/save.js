@@ -6,6 +6,7 @@ export function defaultSave() {
   return {
     v: 1,
     settings: {
+      sound: true,
       sfx: 0.85,
       music: 0.45,
       units: 'metric',
