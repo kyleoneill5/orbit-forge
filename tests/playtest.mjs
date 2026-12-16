@@ -57,9 +57,15 @@ class Player {
   /** Tap on a phone, click with the mouse on desktop. */
   async press(action) {
     const s = this.sel(action);
-    await this.page.locator(s).first().waitFor({ state: 'visible', timeout: 8000 });
-    if (this.touch) await this.page.locator(s).first().tap();
-    else await this.page.locator(s).first().click();
+    const loc = this.page.locator(s).first();
+    await loc.waitFor({ state: 'visible', timeout: 8000 });
+    // HUD buttons are re-rendered by the game loop; on a heavily loaded machine Playwright's stability
+    // wait can outlast the click timeout. Retry once, then deliver the same pointer event directly.
+    try {
+      if (this.touch) await loc.tap({ timeout: 15000 }); else await loc.click({ timeout: 15000 });
+    } catch {
+      if (this.touch) await loc.tap({ force: true, timeout: 15000 }); else await loc.click({ force: true, timeout: 15000 });
+    }
     await this.frames(3);
   }
   async tapSel(selector) {
@@ -540,7 +546,7 @@ async function sectionStaging(browser, device) {
   const home = await p.waitFor(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return v.landed || v.exploded || v.caught; }, null, 420000);
   const fl = await p.fs();
   const bl = await p.page.evaluate(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; const l = s.log.landings.filter((x) => x.name === v.name).pop(); return l ? { kind: l.kind, speed: l.speed } : null; });
-  check(device, 'staging', 'booster flies back and lands softly on the pad or Iron Deck', home && fl.landed && !fl.exploded && bl && /pad|barge/.test(bl.kind) && bl.speed < 3,
+  check(device, 'staging', 'booster flies back and lands softly on the pad or Of Course I Still Love You', home && fl.landed && !fl.exploded && bl && /pad|barge/.test(bl.kind) && bl.speed < 3,
     JSON.stringify(bl) + ' / ' + fl.notes.slice(-3).join(' / '));
   const lost = await p.page.evaluate(() => window.__OF.state.sim.vessels.filter((x) => x.exploded).map((x) => x.name + ' @' + (x.maxAlt | 0) + 'm max, t' + (window.__OF.state.sim.t | 0)));
   check(device, 'staging', 'no hard landings or crashes', !lost.length && !fl.notes.some((n) => /hard landing|lost at sea|destroyed|crash/i.test(n)), fl.notes.filter((n) => /hard|lost|destroy|crash/i.test(n)).join(' / ') + ' ' + lost.join('; '));
@@ -672,10 +678,10 @@ async function sectionFleet(browser, device) {
     const { ctx, p } = await openSession(browser, device);
     await p.press('sandbox');
     const { f } = await flyToOrbit(p, device, id, 'fleet', { follow: true });
-    if (id === 'colossus') check(device, 'fleet', 'Colossus hot-stages', f.notes.includes('Hot staging'));
+    if (id === 'colossus') check(device, 'fleet', 'Starship hot-stages', f.notes.includes('Hot staging'));
     if (id === 'heavy') {
       const st = await p.page.evaluate(() => window.__OF.state.sim.vessels.filter((v) => v.recTgt).map((v) => ({ k: v.recTgt.kind, landed: !!v.landed, x: !!v.exploded })));
-      check(device, 'fleet', 'Aether Heavy: both side boosters and the core land', st.length === 3 && st.every((s) => s.landed && !s.x), JSON.stringify(st));
+      check(device, 'fleet', 'Falcon Heavy: both side boosters and the core land', st.length === 3 && st.every((s) => s.landed && !s.x), JSON.stringify(st));
     }
     check(device, 'fleet', id + ': no console errors', p.errors.length === 0, p.errors.join(' | '));
     await ctx.close();
@@ -729,13 +735,14 @@ async function sectionSecrets(browser, device) {
       detail = 'Ap ' + (apo0 / 1000).toFixed(1) + ' -> ' + (f.apo / 1000).toFixed(1) + ' km at ' + f.warp + 'x';
     } else if (id === 'phantom') {
       await p.press('auto');
-      await sleep(9000);
+      // 9 s of game time (wall time varies with machine load).
+      const t0 = f.t; await p.waitFor((t) => window.__OF.state.sim.t > t + 9, t0, 300000);
       f = await p.fs();
       await p.page.evaluate(() => { window.__OF.state.zoom = 0.7; });
       await sleep(300);
       await p.shot('secret-phantom');
       ok = f.lit.includes('engine-fusion') && f.spd > 150 && !f.exploded;
-      detail = 'spd ' + f.spd.toFixed(0) + ' m/s';
+      detail = 'spd ' + f.spd.toFixed(0) + ' m/s after ' + (f.t - t0).toFixed(1) + ' s game time';
     } else if (id === 'hook') {
       await p.press('throttle-max');
       await sleep(5000);

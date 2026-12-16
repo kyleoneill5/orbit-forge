@@ -217,7 +217,7 @@ export function bellLayout(d, p) {
     for (let k = 0; k < 3; k++) { const a = (k / 3) * TAU + 0.5; push(Math.cos(a) * 0.95, Math.sin(a), 1.3, h * 0.42, 'raptor', 0); }
     for (let k = 0; k < 3; k++) { const a = (k / 3) * TAU + 1.55; push(Math.cos(a) * 3.0, Math.sin(a), 2.3, h * 0.78, 'raptorVac', 1); }
   } else if (p && n > 1) {
-    // Ring Gale cluster of seven.
+    // Ring Merlin cluster of seven.
     push(0, 0, d.w * 0.4, h * 0.6, 'merlin', 0);
     for (let k = 0; k < n - 1; k++) { const a = (k / (n - 1)) * TAU; push(Math.cos(a) * d.w * 0.34, Math.sin(a), d.w * 0.36, h * 0.58, 'merlin', 1); }
   } else {
@@ -547,7 +547,7 @@ export function drawPart(ctx, p, d, info) {
         ctx.font = '600 ' + (w * 0.42).toFixed(2) + 'px "Helvetica Neue", Arial, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('A E T H E R', 0, 0);
+        ctx.fillText('F A L C O N  9', 0, 0);
         ctx.restore();
       } else {
         rect(ctx, -w / 2, h / 2 - 0.25, w, 0.25, 'rgba(0,0,0,0.25)');

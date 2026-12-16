@@ -32,7 +32,7 @@ export function buildHopper() {
 }
 
 export function buildAether(crew = false) {
-  const k = stackBuilder(crew ? 'Aether 9 Crew' : 'Aether 9 Cargo');
+  const k = stackBuilder(crew ? 'Falcon 9 Crew' : 'Falcon 9');
   if (crew) {
     const pod = k.setRoot('pod-drake');
     k.onto(pod, 'chute-h', 'top');
@@ -58,7 +58,7 @@ export function buildAether(crew = false) {
 }
 
 export function buildAetherHeavy() {
-  const k = stackBuilder('Aether Heavy');
+  const k = stackBuilder('Falcon Heavy');
   k.setRoot('fairing');
   const upper = k.below('tank-upper');
   tuck(k.onto(upper, 'payload-sat', 'right', 3, 0), upper);
@@ -87,7 +87,7 @@ export function buildAetherHeavy() {
 }
 
 export function buildColossus() {
-  const k = stackBuilder('Colossus / Vanguard');
+  const k = stackBuilder('Starship / Super Heavy');
   k.setRoot('nose-ship');
   const hull = k.below('tank-ship');
   k.below('engine-ship');
@@ -204,10 +204,10 @@ export function buildLander() {
 
 export const BLUEPRINTS = [
   { id: 'hopper', name: 'Hopper', category: 'Starter', build: buildHopper, unlock: 'start' },
-  { id: 'aether', name: 'Aether 9 Cargo', category: 'Fleet', build: buildAether, unlock: 'm-hop' },
-  { id: 'aether-crew', name: 'Aether 9 Crew', category: 'Fleet', build: () => buildAether(true), unlock: 'm-pad' },
-  { id: 'heavy', name: 'Aether Heavy', category: 'Fleet', build: buildAetherHeavy, unlock: 'm-heavy' },
-  { id: 'colossus', name: 'Colossus & Vanguard', category: 'Fleet', build: buildColossus, unlock: 'm-heavy' },
+  { id: 'aether', name: 'Falcon 9', category: 'Fleet', build: buildAether, unlock: 'm-hop' },
+  { id: 'aether-crew', name: 'Falcon 9 Crew', category: 'Fleet', build: () => buildAether(true), unlock: 'm-pad' },
+  { id: 'heavy', name: 'Falcon Heavy', category: 'Fleet', build: buildAetherHeavy, unlock: 'm-heavy' },
+  { id: 'colossus', name: 'Starship & Super Heavy', category: 'Fleet', build: buildColossus, unlock: 'm-heavy' },
   { id: 'depot', name: 'Harbor Depot', category: 'Fleet', build: buildDepot, unlock: 'm-dock' },
   { id: 'lander', name: 'Ash Lander', category: 'Fleet', build: buildLander, unlock: 'm-moon' },
   { id: 'nova', name: 'Nova Lance', category: 'Secret', build: buildNova, secret: 'nova' },

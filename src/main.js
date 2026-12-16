@@ -835,7 +835,7 @@ function frame(now) {
         const back = armRecovery(sim, sim.vessels.slice(n0));
         if (back.length) {
           const k = back[0].recTgt.kind;
-          toast(back.length > 1 ? 'Side boosters flying home to the landing zone' : k === 'tower' ? 'Booster flying back to Talon Tower' : k === 'barge' ? 'Booster heading for the Iron Deck' : 'Booster flying home');
+          toast(back.length > 1 ? 'Side boosters flying home to the landing zone' : k === 'tower' ? 'Booster flying back to Mechazilla' : k === 'barge' ? 'Booster heading for drone ship Of Course I Still Love You' : 'Booster flying home');
         }
       }
       if (state.screen === 'map') {

@@ -11,19 +11,19 @@ This comparison comes from playing Orbit Forge (desktop keyboard and mouse, plus
 - the rocket picker for every preset and secret;
 - manual staging, then flying the spent booster home;
 - autopilot ascent to orbit;
-- Aether Heavy and Colossus missions;
+- Falcon Heavy and Starship missions;
 - all five secret vehicles.
 
-It fails on any console error, any hard landing, and any orbit outside Pe > 100 km / Ap < 400 km. `npm test` runs the same physics headless: full missions for Aether (Iron Deck landing), Aether Heavy (two boosters to the zone and one to the deck), and Colossus (hot staging and a tower catch).
+It fails on any console error, any hard landing, and any orbit outside Pe > 100 km / Ap < 400 km. `npm test` runs the same physics headless: full missions for Falcon (Of Course I Still Love You landing), Falcon Heavy (two boosters to the zone and one to the deck), and Starship (hot staging and a tower catch).
 
 ## Side by side
 
 | Area | Spaceflight Simulator | Orbit Forge | Result |
 | --- | --- | --- | --- |
 | Flying feel | Simple rotate, throttle and stage. Very forgiving | Throttle, steering with visible engine gimbal, SAS modes, RCS, time warp with physics limits, map, camera zoom and pan, pause. Keys are timed in real time, so a quick tap still counts at low frame rates | Equal. Steering is a little heavier than SFS because the rocket turns on its engines, not on a magic torque |
-| Staging | Detach and fire the next stage | The spent stage falls away with its own momentum. The upper engine lights after a short delay. Colossus hot-stages with vent flames. Every recoverable booster gets its own flight computer. Switching between craft never cuts a burn: the stage you leave keeps its throttle and heading, and its plume is still lit when you come back | Better |
-| Booster recovery | Not a core feature. You fly it yourself if you want | Boost-back, entry burn, landing burn, Iron Deck drone ship downrange, landing-zone returns for early or side boosters, and Talon Tower catches. You can switch to the booster and take over at any time | Better. This is the strongest reason to play Orbit Forge instead |
-| Rocket looks | Flat illustrated parts | Metal tanks with shading and welds, a clamshell ogive fairing, a nine-engine cluster and a large-cluster base with gimballing bells, a Colossus-style ship with a nose, flaps, hex heat-shield tiles on the windward side and a hot-stage ring | Better, but still 2D. The tiles read as tiles only when zoomed in. From far away they are a dark half |
+| Staging | Detach and fire the next stage | The spent stage falls away with its own momentum. The upper engine lights after a short delay. Starship hot-stages with vent flames. Every recoverable booster gets its own flight computer. Switching between craft never cuts a burn: the stage you leave keeps its throttle and heading, and its plume is still lit when you come back | Better |
+| Booster recovery | Not a core feature. You fly it yourself if you want | Boost-back, entry burn, landing burn, Of Course I Still Love You drone ship downrange, landing-zone returns for early or side boosters, and Mechazilla catches. You can switch to the booster and take over at any time | Better. This is the strongest reason to play Orbit Forge instead |
+| Rocket looks | Flat illustrated parts | Metal tanks with shading and welds, a clamshell ogive fairing, a nine-engine cluster and a large-cluster base with gimballing bells, a Starship-style ship with a nose, flaps, hex heat-shield tiles on the windward side and a hot-stage ring | Better, but still 2D. The tiles read as tiles only when zoomed in. From far away they are a dark half |
 | Exhaust | Simple flame sprite | White-yellow core fading to orange; translucent envelopes that widen with altitude and balloon in vacuum; shock diamonds low in the air; merged columns for engine clusters; steam and dust at the pad; a heat-shimmer ripple behind the flame. The flame stops at the deck instead of shining through the ground | Better. The heat shimmer is a simple strip offset, not true refraction |
 | Builder | Mature drag, snap, symmetry and blueprints | Drag, snap, rotate, flip, delete, symmetry, undo, auto-staging, saved designs, mass, TWR and delta-v | Equal. SFS's builder is more polished and has community sharing |
 | Content and progression | Career with many per-world achievements, large community | 18 chained missions, 8 contracts, 22 bodies and five secret vehicles | Worse on community: there is no blueprint sharing or online community. Equal on single-player content |
@@ -44,7 +44,7 @@ It fails on any console error, any hard landing, and any orbit outside Pe > 100 
 
 Orbit Forge beats Spaceflight Simulator on rocket realism: staging, booster recovery, hot staging, tower catches, engine gimbal and exhaust. It is about even on controls, building and content. It is worse on community, sound and proven old-device performance.
 
-Hover landings are on by default. Realistic landings start off. The visible names are original: Aether 9, Aether Heavy, Colossus, Vanguard, Iron Deck and Talon Tower.
+Hover landings are on by default. Realistic landings start off. The visible names are original: Falcon 9, Falcon Heavy, Starship, Starship, Of Course I Still Love You and Mechazilla.
 
 ## Why orbit speed is about 1.6 km/s
 

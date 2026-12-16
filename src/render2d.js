@@ -493,7 +493,7 @@ export function createRenderer(canvas) {
     ctx.stroke();
   }
   function drawTower(pad, sim) {
-    // Talon Tower: steel lattice, two catch arms at catch height, the launch mount.
+    // Mechazilla: steel lattice, two catch arms at catch height, the launch mount.
     const tx = 21;
     ctx.fillStyle = cylGrad(ctx, 10, [70, 72, 76], 0.15, true);
     ctx.save(); ctx.translate(tx, 0);
@@ -529,7 +529,7 @@ export function createRenderer(canvas) {
     for (const lx of [-8, -3, 3, 8]) ctx.fillRect(lx - 0.6, 1, 1.2, 3.2);
   }
   function drawBarge(pad, t) {
-    // Iron Deck: grey hull, black deck, landing target, thruster pods, gentle swell.
+    // Of Course I Still Love You: grey hull, black deck, landing target, thruster pods, gentle swell.
     const deck = pad.deck || 8;
     const roll = Math.sin(t * 0.7) * 0.012;
     ctx.save();

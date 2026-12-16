@@ -25,7 +25,7 @@ function fly(id) {
   return { sim, done, armed, orbit: orbitInfo(sim, sim.vessels[sim.active]) };
 }
 
-test('Aether 9 reaches orbit and its booster lands on the drone ship', () => {
+test('Falcon 9 reaches orbit and its booster lands on the drone ship', () => {
   const { sim, done, armed, orbit } = fly('aether');
   assert.ok(done, sim.notes.map((n) => n.text).join(' / '));
   assert.ok(orbit.periAlt > 100000, 'periapsis ' + orbit.periAlt);
@@ -34,7 +34,7 @@ test('Aether 9 reaches orbit and its booster lands on the drone ship', () => {
   assert.ok(armed[0].landed && !armed[0].exploded, 'booster ' + JSON.stringify(sim.log.landings));
 });
 
-test('Aether Heavy: side boosters land at the zone, core on the drone ship', () => {
+test('Falcon Heavy: side boosters land at the zone, core on the drone ship', () => {
   const { done, armed, orbit } = fly('heavy');
   assert.ok(done);
   assert.ok(orbit.periAlt > 100000);
@@ -43,7 +43,7 @@ test('Aether Heavy: side boosters land at the zone, core on the drone ship', () 
   for (const b of armed) assert.ok(b.landed && !b.exploded, b.recTgt.kind + ' booster lost');
 });
 
-test('Colossus hot-stages, reaches orbit, and the booster is caught by the tower', () => {
+test('Starship hot-stages, reaches orbit, and the booster is caught by the tower', () => {
   const { sim, done, armed, orbit } = fly('colossus');
   assert.ok(done);
   assert.ok(orbit.periAlt > 100000);
