@@ -353,6 +353,12 @@ export function guideAuto(sim, opt = {}) {
   const aT = maxThrust(v, atm.frac) / Math.max(1, G.m);
   const prograde = Math.atan2(v.vy, v.vx);
   // Phase A: climb and turn until the apoapsis reaches the target.
+  // Saturn V: the S-IC never throttles. Once the trajectory is lofted enough it is dropped and the S-II
+  // lights straight away and flies the rest of the climb.
+  if (v.profile === 'saturn' && !v._apCoast && apoAlt >= targetAlt * 0.5 && lf && !busy && v.parts.some((p) => !p.gone && p.defId === 'tank-sic')) {
+    sim.commands.push('stage');
+    return { staged: true, info };
+  }
   if (!(apoAlt >= targetAlt) && !v._apCoast) {
     let pitch;
     if (alt < 300) pitch = Math.PI / 2;

@@ -679,7 +679,7 @@ tank({
 eng({
   id: 'engine-f1-5', name: 'F-1 Cluster (5)', blurb: 'Five F-1s: 33.9 MN at liftoff. Four outboard gimbal, the centre is fixed and shuts down early.',
   w: 10.1, h: 6, dry: 42000, thrustSL: 5 * 6770000, thrustVac: 5 * 7770000, ispSL: 263, ispVac: 304,
-  fuelType: 'kerolox', funMin: 0, realMin: 1, gimbal: 6, bells: 5, presets: [5, 4], ceco: 0.18,
+  fuelType: 'kerolox', funMin: 0, realMin: 1, gimbal: 6, bells: 5, presets: [5, 4], ceco: 0.3,
   plume: 'kerolox', shape: 'f1five', unlock: 'm-heavy',
   nodes: [node('top', 0, 3, 'up', 'stack')],
 });

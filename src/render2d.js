@@ -692,13 +692,32 @@ export function createRenderer(canvas) {
         ctx.setTransform(e.m);
         ctx.translate(0, lit[0].y);
         ctx.rotate(gim);
-        drawPlume(ctx, span * 0.92, type, thr, atm.frac, t, e.p.uid + 0.5, { scale: 0.7, alpha: 0.55, diamonds: false });
+        const f1 = e.d.shape === 'f1five';
+        drawPlume(ctx, span * (f1 ? 1.05 : 0.92), type, thr, atm.frac, t, e.p.uid + 0.5, { scale: f1 ? 1.15 : 0.7, alpha: f1 ? 0.85 : 0.55, diamonds: false });
+        if (f1 && atm.frac > 0.2) {
+          // F-1 signature: the fuel-rich turbine exhaust wraps the flame in a dark, sooty sheath right
+          // below the nozzles before it ignites a few metres down.
+          ctx.globalCompositeOperation = 'source-over';
+          const sh = lit[0].ew * 1.5;
+          const sg = ctx.createLinearGradient(0, 0, 0, -sh);
+          sg.addColorStop(0, 'rgba(34,26,20,' + (0.75 * thr * atm.frac) + ')');
+          sg.addColorStop(0.55, 'rgba(60,40,26,' + (0.45 * thr * atm.frac) + ')');
+          sg.addColorStop(1, 'rgba(90,60,30,0)');
+          ctx.fillStyle = sg;
+          for (const b of lit) {
+            if (b.fixed) continue;
+            ctx.beginPath();
+            ctx.ellipse(b.x, -sh * 0.45, b.ew * 0.62, sh * 0.55, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalCompositeOperation = 'lighter';
+        }
       }
       const front = many ? lit.filter((b) => b.z > -0.35) : lit;
       for (const b of front) {
         ctx.setTransform(e.m);
         ctx.translate(b.x, b.y);
-        ctx.rotate(gim);
+        ctx.rotate(b.fixed ? 0 : gim);
         drawPlume(ctx, b.ew, type, thr, atm.frac, t, e.p.uid * 7 + b.x, { scale: many ? 0.55 : 1, alpha: many ? 0.7 : 1, env: many ? 0.3 : lit.length >= 3 ? 0.38 : 1 });
       }
       ctx.setTransform(e.m);
