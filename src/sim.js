@@ -235,6 +235,7 @@ export function spawnOrbit(sim, build, bodyId, alt, angle, lead = 0) {
   v.vy = Math.cos(a) * speed;
   v.angle = a + lead;
   sim.vessels.push(v);
+  v.flew = true; // it is already flying
   return v;
 }
 
