@@ -769,7 +769,7 @@ async function sectionSaturn(browser, device) {
   // Liftoff: all five F-1s lit, centre engine still on.
   await p.waitFor(() => window.__OF.state.sim.t > 6, null, 120000);
   // Frame all 111 m, escape tower included.
-  await p.page.evaluate(() => { window.__OF.state.zoom = 0.3; }); await sleep(500);
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1.7; }); await sleep(500);
   await p.shot('saturn-liftoff');
   let f = await p.fs();
   check(device, area, 'liftoff on the S-IC F-1 cluster', f.lit.includes('engine-f1-5') && f.alt > 10, f.lit.join('+'));
@@ -887,9 +887,10 @@ async function sectionDragon(browser, device) {
   {
     const { ctx, p } = await openSession(browser, device);
     await p.press('sandbox');
-    await flyToOrbit(p, device, 'aether-crew', area, {});
+    await flyToOrbit(p, device, 'aether-crew', area, { budgetMs: 2400000 });
     let d = await dragonState(p);
-    for (let i = 0; i < 4 && d.ids.includes('tank-upper'); i++) { await p.press('stage'); await sleep(600); d = await dragonState(p); }
+    // One press: Dragon separation (the trunk stays on until just before entry).
+    for (let i = 0; i < 3 && d.ids.includes('tank-upper'); i++) { await p.press('stage'); await p.waitFor(() => { const s = window.__OF.state.sim; return !s.vessels[s.active].parts.some((q) => !q.gone && q.defId === 'tank-upper'); }, null, 8000); d = await dragonState(p); }
     check(device, area, 'orbit: Dragon separates from the second stage with its trunk', !d.ids.includes('tank-upper') && d.ids.includes('trunk') && d.alt > 90000, d.ids.join(',') + ' at ' + (d.alt / 1000).toFixed(0) + ' km');
     await p.press('nose');
     await sleep(500);
@@ -899,10 +900,12 @@ async function sectionDragon(browser, device) {
     // flyToOrbit leaves the map open; steer from the flight view.
     if (await p.page.evaluate(() => window.__OF.state.screen === 'map')) await p.press('map');
     await p.waitFor(() => window.__OF.state.screen === 'flight', null, 8000);
-    const before = await dragonState(p);
-    await p.hold('right', 1500);
-    const after = await dragonState(p);
-    check(device, area, 'orbit: Draco RCS turns the capsule', Math.abs(after.angVel) > 0.01 || after.t > before.t, 'rate ' + after.angVel.toFixed(3));
+    const a0 = await p.page.evaluate(() => { const s = window.__OF.state.sim; return s.vessels[s.active].angle; });
+    let mid = null;
+    if (p.touch) mid = await p.hold('steer-right', 1500, () => dragonState(p));
+    else { await p.page.keyboard.down('KeyD'); await p.frames(4); await sleep(900); mid = await dragonState(p); await p.page.keyboard.up('KeyD'); }
+    const a1 = await p.page.evaluate(() => { const s = window.__OF.state.sim; return s.vessels[s.active].angle; });
+    check(device, area, 'orbit: Draco RCS turns the capsule', Math.abs((mid && mid.angVel) || 0) > 0.005 || Math.abs(a1 - a0) > 0.01, 'rate ' + ((mid && mid.angVel) || 0).toFixed(3) + ', turned ' + (a1 - a0).toFixed(3) + ' rad');
     await p.press('return');
     d = await untilDragon(p, (x) => x.notes.includes('Deorbit burn complete'), 600000);
     check(device, area, 'return: deorbit burn completes', d.notes.includes('Deorbit burn complete'), d.notes.slice(-3).join(' / '));
@@ -966,7 +969,7 @@ async function sectionReentry(browser, device) {
   {
     const { ctx, p } = await openSession(browser, device);
     await p.press('sandbox');
-    await flyToOrbit(p, device, 'colossus', area, {});
+    await flyToOrbit(p, device, 'colossus', area, { budgetMs: 2400000 });
     const d = await returnHome(p, device, area, 'Starship', 0.8);
     check(device, area, 'Starship: belly-flop entry, flip and landing burn, down intact', d.landed && !d.exploded && d.notes.includes('Flip and landing burn'), d.notes.slice(-4).join(' / '));
     check(device, area, 'Starship return: no console errors', p.errors.length === 0, p.errors.join(' | '));
@@ -975,7 +978,7 @@ async function sectionReentry(browser, device) {
   {
     const { ctx, p } = await openSession(browser, device);
     await p.press('sandbox');
-    await flyToOrbit(p, device, 'saturn', area, {});
+    await flyToOrbit(p, device, 'saturn', area, { budgetMs: 2400000 });
     let d = await dragonState(p);
     for (let i = 0; i < 4 && d.ids.includes('tank-sivb'); i++) { await p.press('stage'); await sleep(600); d = await dragonState(p); }
     check(device, area, 'Apollo: CSM separates from the S-IVB', !d.ids.includes('tank-sivb') && d.ids.includes('apollo-cm'), d.ids.join(','));

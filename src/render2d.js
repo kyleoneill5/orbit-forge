@@ -626,7 +626,7 @@ export function createRenderer(canvas) {
         const anyDrogue = v.parts.some((q) => !q.gone && getPart(q.defId).chuteKind === 'drogue');
         const up = !v.chute ? 0 : !d.chuteKind ? v.chute : kind === 'drogue' ? (v.chute === 1 || !anyDrogue ? 1 : 0) : (v.chute >= 2 ? 2 : 0);
         info.chute = v.chuteCut ? 0 : up; info.chuteCount = d.chuteCount || 1; info.ripped = !!p.ripped;
-        info.collapsed = !!v.chuteCut && kind === 'main' && !p.ripped;
+        info.collapsed = false;
         info.infl = Math.min(1, Math.max(0.15, (v.chuteT ?? 99) / 4)); info.chuteKind = kind;
         // Canopies stream up the airflow, not along the capsule.
         // World direction behind the capsule (opposite its air-relative motion), expressed in this part's frame.
@@ -750,6 +750,23 @@ export function createRenderer(canvas) {
         }
       }
     }
+    // Released main canopies lie deflated on the ground or water beside the capsule.
+    if (v.chuteCut && v.landed) {
+      const mains = v.parts.filter((q) => !q.gone && !q.ripped && getPart(q.defId).chuteKind === 'main');
+      const n = mains.reduce((t, q) => t + (getPart(q.defId).chuteCount || 1), 0);
+      if (n) {
+        ctx.setTransform(base);
+        const gy = geo.minY - geo.cy;
+        let gw2 = 0; for (const q of v.parts) if (!q.gone) gw2 = Math.max(gw2, Math.abs(q.ox - geo.cx) + getPart(q.defId).w / 2);
+        for (let i = 0; i < n; i++) {
+          const cw = Math.max(2.5, gw2 * 1.3); const cx = gw2 + 1.5 + cw * 0.55 + i * cw * 0.9;
+          ctx.fillStyle = i % 2 ? 'rgba(232,117,46,0.92)' : 'rgba(242,240,234,0.95)';
+          ctx.beginPath(); ctx.moveTo(cx - cw / 2, gy); ctx.quadraticCurveTo(cx - cw * 0.1, gy + cw * 0.28, cx + cw / 2, gy); ctx.closePath(); ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(225,225,225,0.55)'; ctx.lineWidth = 0.06;
+        ctx.beginPath(); ctx.moveTo(gw2 * 0.6, geo.maxY - geo.cy - 0.5); ctx.lineTo(gw2 + 1.5, gy + 0.2); ctx.stroke();
+      }
+    }
     // SuperDraco abort plumes and Draco puffs from the capsule's side pods.
     if (v.superDracoOn || (v.dracoThrottle || 0) > 0) {
       const cap = v.parts.find((q) => !q.gone && getPart(q.defId).superDraco);
@@ -775,9 +792,15 @@ export function createRenderer(canvas) {
       const va = Math.atan2(v.vy, v.vx);
       screenSpace();
       frame(v.x, v.y, va, boost);
-      const gw = Number.isFinite(geo.w) ? geo.w : Number.isFinite(geo.maxX - geo.minX) ? geo.maxX - geo.minX : geo.h * 0.4;
-      const R = Math.max(gw, Math.min(geo.h, gw * 1.6)) * 0.5;
-      const lead = Math.min(geo.h, gw * 1.6) * 0.5 + R * 0.12;
+      let gw = 0;
+      for (const q of v.parts) if (!q.gone) { const qd = getPart(q.defId); gw = Math.max(gw, Math.abs(q.ox - geo.cx) * 2 + qd.w); }
+      gw = Math.min(gw || geo.h * 0.4, geo.h * 1.5 + 4);
+      // The vehicle's silhouette as the flow sees it: across the flow and along it.
+      const rel = v.angle - va;
+      const across = 0.5 * (geo.h * Math.abs(Math.sin(rel)) + gw * Math.abs(Math.cos(rel)));
+      const along = 0.5 * (geo.h * Math.abs(Math.cos(rel)) + gw * Math.abs(Math.sin(rel)));
+      const R = Math.max(1, across);
+      const lead = along + R * 0.08;
       const flick = 0.85 + 0.15 * Math.sin(t * 37 + v.x * 0.01);
       const col = k < 0.5 ? [255, 120 + k * 160, 50 + k * 80] : [255, 200 + (k - 0.5) * 100, 130 + (k - 0.5) * 240];
       ctx.globalCompositeOperation = 'lighter';
@@ -900,9 +923,11 @@ export function createRenderer(canvas) {
         const rg = fx.r || r0;
         const gx = (fx.x / r0) * rg; const gy = (fx.y / r0) * rg;
         const tx = -fx.y / r0; const ty = fx.x / r0;
-        for (let k = 0; k < 30; k++) {
-          const side = Math.random() < 0.5 ? -1 : 1; const sp = 6 + Math.random() * 16;
-          spawn(fx.kind === 'barge' ? 'steam' : 'dust', gx, gy, tx * side * sp + (fx.x / r0) * Math.random() * 3, ty * side * sp + (fx.y / r0) * Math.random() * 3, 2 + Math.random() * 2, 3, 4, 0.7);
+        // A capsule settling under canopies at a few m/s only puffs a little dust (or spray at sea).
+        const nP = fx.soft ? 7 : 30; const spMax = fx.soft ? 3 : 16;
+        for (let k = 0; k < nP; k++) {
+          const side = Math.random() < 0.5 ? -1 : 1; const sp = (fx.soft ? 1.5 : 6) + Math.random() * spMax;
+          spawn(fx.kind === 'barge' || fx.kind === 'ocean' ? 'steam' : 'dust', gx, gy, tx * side * sp + (fx.x / r0) * Math.random() * 3, ty * side * sp + (fx.y / r0) * Math.random() * 3, 2 + Math.random() * 2, 3, 4, 0.7);
         }
       }
     }
