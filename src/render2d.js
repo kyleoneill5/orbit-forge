@@ -827,54 +827,96 @@ export function createRenderer(canvas) {
       }
       const cs = col.map(Math.round);
       if (belly) {
-        // A long body flying belly-first: the shock layer is a thin glowing sheet standing just off the
-        // windward side along its whole length, brightest where the flow meets it most squarely.
+        // A long body flying belly-first: a soft, volumetric bow shock. The compressed layer is brightest
+        // right at the tiled belly and fades outward through a curved envelope that stands off further
+        // toward the ends and wraps round the nose and tail flaps. Behind it a turbulent wake trails aft.
         const ax = -sr, ay = cr;                        // nose direction in the flow frame (+y = into the flow)
         const sg = sr >= 0 ? 1 : -1; const nx = cr * sg, ny = sr * sg; // windward normal
         let bw = 0; // hull width, flaps and fins aside
         for (const q of v.parts) if (!q.gone && Math.abs(q.ox - geo.cx) < 0.3) bw = Math.max(bw, getPart(q.defId).w);
-        const Wd = (bw || gw * 0.6) / 2; const u0 = geo.minY - geo.cy, u1 = geo.maxY - geo.cy;
-        const off = Wd * 1.08; const th = Wd * (0.35 + 0.5 * k);
-        const N = 10; const inner = []; const outer = [];
-        for (let i = 0; i <= N; i++) {
-          const u = u0 + (u1 - u0) * i / N;
-          const taper = Math.sin(Math.PI * (0.08 + 0.84 * i / N)); // thinner round the ends
-          inner.push([ax * u + nx * off, ay * u + ny * off]);
-          outer.push([ax * u + nx * (off + th * taper), ay * u + ny * (off + th * taper)]);
+        const Wd = (bw || gw * 0.6) / 2;
+        const u0 = geo.minY - geo.cy, u1 = geo.maxY - geo.cy;
+        const P = (u, sOff) => [ax * u + nx * sOff, ay * u + ny * sOff];
+        const nz = (i, ph) => 0.5 + 0.5 * Math.sin(t * (5.3 + ph) + i * 1.7 + ph * 3.1) * Math.sin(t * 2.1 - i * 0.9 + ph);
+        const fl = (i, ph) => 0.82 + 0.18 * nz(i, ph);
+        const depth = Wd * (2.2 + 1.6 * k);               // how far the envelope reaches out from the belly
+        const N = 14;
+        const bellyS = Wd * 0.95;
+        const env = (f) => bellyS + depth * (0.55 + 0.75 * Math.pow(Math.abs(2 * f - 1), 1.6)); // curved: further out at the ends
+        const layers = [
+          { s: 1.0, col: '255,100,50', a: 0.16 },
+          { s: 0.62, col: '255,125,60', a: 0.24 },
+          { s: 0.32, col: '255,150,75', a: 0.34 },
+          { s: 0.1, col: '255,185,115', a: 0.5 },
+        ];
+        ctx.save();
+        ctx.filter = 'blur(' + Math.max(1, Wd * 0.3 * V.s * boost).toFixed(1) + 'px)';
+        for (const L of layers) {
+          for (let i = 0; i < N; i++) {
+            const f0 = i / N, f1 = (i + 1) / N;
+            const o0 = bellyS + (env(f0) - bellyS) * L.s, o1 = bellyS + (env(f1) - bellyS) * L.s;
+            const ua = u0 + (u1 - u0) * f0, ub = u0 + (u1 - u0) * f1;
+            const mid = Math.sin(Math.PI * (f0 + f1) / 2);        // brightest across the middle of the belly
+            const endFade = Math.min(1, Math.min(f0 + f1, 2 - (f0 + f1)) / 0.22);
+            const al = L.a * k * fl(i, L.s) * (0.6 + 0.4 * mid) * (0.25 + 0.75 * endFade);
+            const A0 = P(ua, -Wd * 0.2), A1 = P(ub, -Wd * 0.2), B1 = P(ub, o1), B0 = P(ua, o0);
+            ctx.fillStyle = 'rgba(' + L.col + ',' + al.toFixed(3) + ')';
+            ctx.beginPath(); ctx.moveTo(A0[0], A0[1]); ctx.lineTo(A1[0], A1[1]); ctx.lineTo(B1[0], B1[1]); ctx.lineTo(B0[0], B0[1]); ctx.closePath(); ctx.fill();
+          }
         }
-        const wc = [255, Math.round(120 + 50 * k), Math.round(60 + 50 * k)];
-        ctx.fillStyle = 'rgba(' + wc.join(',') + ',' + 0.6 * k * flick + ')';
-        ctx.beginPath(); ctx.moveTo(inner[0][0], inner[0][1]);
-        for (const q of inner) ctx.lineTo(q[0], q[1]);
-        for (let i = outer.length - 1; i >= 0; i--) ctx.lineTo(outer[i][0], outer[i][1]);
-        ctx.closePath(); ctx.fill();
-        // Ionised wake streaming off the hull, narrowing as it cools.
-        const len = Wd * (8 + 16 * k);
-        const ymax = Math.max(inner[0][1], inner[N][1]);
-        const wg = ctx.createLinearGradient(0, ymax, 0, ymax - len);
-        wg.addColorStop(0, 'rgba(255,' + Math.round(110 + 40 * k) + ',70,' + 0.22 * k * flick + ')');
-        wg.addColorStop(0.3, 'rgba(255,110,150,' + 0.06 * k + ')');
-        wg.addColorStop(1, 'rgba(200,80,255,0)');
-        ctx.fillStyle = wg;
-        ctx.filter = 'blur(' + Math.max(2, Math.round(Wd * 1.2 * V.s * boost)) + 'px)';
-        ctx.beginPath(); ctx.moveTo(inner[0][0], inner[0][1]);
-        for (const q of inner) ctx.lineTo(q[0], q[1]);
-        const mx = (inner[0][0] + inner[N][0]) / 2;
-        ctx.lineTo(mx + (inner[N][0] - mx) * 0.35, inner[N][1] - len);
-        ctx.lineTo(mx + (inner[0][0] - mx) * 0.35, inner[0][1] - len);
-        ctx.closePath(); ctx.fill();
-        ctx.filter = 'none';
-        // A soft continuous halo, and a white-hot line right at the shock where it is hottest.
-        for (let i = 1; i < N; i++) {
-          const q = inner[i];
-          drawGlow(ctx, q[0] + nx * th * 0.4, q[1] + ny * th * 0.4, Wd * (1.8 + 1.4 * k), wc, 0.18 * k);
+        // Wrap-around: the shock curves round the nose and the tail, glowing softly past both ends.
+        for (const [ue, dir] of [[u1, 1], [u0, -1]]) {
+          const c = P(ue + dir * Wd * 0.2, bellyS * 0.55);
+          drawGlow(ctx, c[0], c[1], Wd * (2.2 + 1.2 * k), [255, 140, 75], 0.32 * k * flick);
+          drawGlow(ctx, c[0], c[1], Wd * 1.1, [255, 190, 130], 0.28 * k * flick);
         }
-        if (k > 0.3) {
-          ctx.strokeStyle = 'rgba(255,205,165,' + Math.min(0.8, (k - 0.3) * 1.3) * flick + ')';
-          ctx.lineWidth = Wd * 0.22; ctx.lineCap = 'round';
-          ctx.beginPath(); for (let i = 1; i < N; i++) { const q = inner[i]; const x = q[0] + nx * th * 0.25, y = q[1] + ny * th * 0.25; if (i === 1) ctx.moveTo(x, y); else ctx.lineTo(x, y); } ctx.stroke();
+        // Flaps catch the flow: small soft glows at the flap tips on the windward side.
+        for (const q of v.parts) {
+          if (q.gone || !/flap/.test(q.defId)) continue;
+          const qd = getPart(q.defId);
+          const tipU = q.oy - geo.cy; const tipS = Math.abs(q.ox - geo.cx) + qd.w * 0.5;
+          const c = P(tipU, Math.min(tipS, bellyS + depth * 0.5));
+          drawGlow(ctx, c[0], c[1], Wd * 1.3, [255, 150, 85], 0.22 * k * fl(q.ox, 2));
         }
+        ctx.restore();
+        // Turbulent wake trailing aft (downstream, -y in the flow frame): soft blobs that drift and flicker.
+        const wlen = Wd * (10 + 18 * k);
+        const tailC = P(u0 + (u1 - u0) * 0.25, bellyS * 0.4);
+        const M = 16;
+        for (let i = 0; i < M; i++) {
+          const f = (i + 0.5) / M;
+          const drift = (t * 0.35 + i * 0.37) % 1;
+          const wob = Math.sin(t * 3.1 + i * 2.3) * Wd * (0.3 + 1.4 * f) + Math.sin(t * 1.7 - i * 1.1) * Wd * 0.6 * f;
+          const spread = Wd * (0.6 + 1.6 * f);
+          const x = tailC[0] + wob * 0.8 + (drift - 0.5) * spread * 0.4;
+          const y = tailC[1] - f * wlen - drift * Wd;
+          const rr = Wd * (1.4 + 3.2 * f);
+          const aa = 0.3 * k * (1 - f) * (1 - f) * fl(i, 4);
+          drawGlow(ctx, x, y, rr, f < 0.35 ? [255, 150, 90] : f < 0.7 ? [255, 115, 110] : [230, 100, 170], aa);
+        }
+        // The tiles themselves glow faintly orange from the heat: brightest along the belly, fading toward the sides.
+        ctx.save();
+        frame(v.x, v.y, v.angle, boost);
+        ctx.globalCompositeOperation = 'lighter';
+        // Windward normal in the body frame: rotate the flow-frame normal (nx, ny) by -rel.
+        const bs = (nx * cr - ny * sr) >= 0 ? 1 : -1; // +1 if the belly faces body +x
+        const tg = ctx.createLinearGradient(bs * Wd * 1.0, 0, -bs * Wd * 0.6, 0);
+        tg.addColorStop(0, 'rgba(255,125,55,' + (0.55 * k * flick).toFixed(3) + ')');
+        tg.addColorStop(0.45, 'rgba(255,105,45,' + (0.28 * k * flick).toFixed(3) + ')');
+        tg.addColorStop(1, 'rgba(255,90,40,0)');
+        ctx.fillStyle = tg;
+        ctx.beginPath();
+        for (const q of v.parts) {
+          if (q.gone || !/^(nose-ship|tank-ship|engine-ship|flap)/.test(q.defId)) continue;
+          const qd = getPart(q.defId);
+          ctx.rect(q.ox - geo.cx - qd.w / 2, q.oy - geo.cy - qd.h / 2, qd.w, qd.h);
+        }
+        ctx.clip();
+        ctx.fillRect(-geo.h, u0, geo.h * 2, u1 - u0);
+        ctx.restore();
+        frame(v.x, v.y, va, boost);
       } else {
+
         // Bow shock cap on the windward side.
         ctx.fillStyle = 'rgba(' + cs.join(',') + ',' + 0.6 * k * flick + ')';
         ctx.beginPath(); ctx.ellipse(0, lead * 0.92, R * (1.05 + 0.15 * k), T * (0.35 + 0.25 * k), 0, 0, Math.PI); ctx.fill();
