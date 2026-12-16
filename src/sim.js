@@ -482,7 +482,7 @@ function startAbort(sim, v) {
   for (const nv of sim.vessels.slice(n0)) {
     nv.throttle = 0; nv.autoInput = { throttle: 0, stickX: 0, sas: 'off' }; nv.autoAscent = false; nv.abortDebris = true;
     // The abandoned rocket is not a landing (it never left the pad, or it is falling as debris).
-    nv.landLogged = true; nv.flew = false;
+    nv.landLogged = true; nv.flew = false; nv.debrisName = 'Abandoned launch vehicle';
     for (const q of nv.parts) q.thrNow = 0;
   }
   v.landed = false;

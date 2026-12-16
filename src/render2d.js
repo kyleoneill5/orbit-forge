@@ -758,9 +758,10 @@ export function createRenderer(canvas) {
           ctx.setTransform(base);
           ctx.translate(cap.ox - geo.cx + side * cd.w * 0.42, cap.oy - geo.cy - cd.h * 0.1);
           ctx.globalCompositeOperation = 'lighter';
-          ctx.rotate(-side * 0.4);
-          if (v.superDracoOn) drawPlume(ctx, 0.9, 'hypergolic', 1, 1, t, side, { scale: 1.3, diamonds: false });
-          else drawPlume(ctx, 0.25, 'hypergolic', 1, 0.6, t, side, { scale: 0.5, diamonds: false });
+          // SuperDraco pairs are canted outward about 20 degrees from the capsule axis.
+          ctx.rotate(side * 0.35);
+          if (v.superDracoOn) drawPlume(ctx, 0.5, 'hypergolic', 1, 1, t, side, { scale: 1.0, diamonds: false });
+          else drawPlume(ctx, 0.12, 'hypergolic', 1, 0.6, t, side, { scale: 0.4, diamonds: false });
           ctx.globalCompositeOperation = 'source-over';
         }
       }
