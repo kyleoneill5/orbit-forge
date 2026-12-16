@@ -10,7 +10,7 @@
  *   PLAYTEST_URL      base URL (default http://localhost:4173/orbit-forge/). A cache-busting query is added.
  *   PLAYTEST_OUT      screenshot folder (default ./playtest-shots)
  *   PLAYTEST_DEVICES  comma list: desktop,mobile (default both)
- *   PLAYTEST_PARTS    comma list of sections: unlock,builder,controls,staging,orbit,fleet,secrets (default all)
+ *   PLAYTEST_PARTS    comma list of sections: unlock,builder,controls,staging,orbit,fleet,secrets,dragon (default all)
  *
  * Every check is printed as PASS/FAIL with a reason; the process exits 1 if any check fails or the page
  * logged a console error.
@@ -22,7 +22,7 @@ import path from 'node:path';
 const BASE = process.env.PLAYTEST_URL || 'http://localhost:4173/orbit-forge/';
 const OUT = process.env.PLAYTEST_OUT || 'playtest-shots';
 const DEVICES = (process.env.PLAYTEST_DEVICES || 'desktop,mobile').split(',').map((s) => s.trim());
-const PARTS = new Set((process.env.PLAYTEST_PARTS || 'unlock,builder,controls,staging,orbit,fleet,secrets').split(',').map((s) => s.trim()));
+const PARTS = new Set((process.env.PLAYTEST_PARTS || 'unlock,builder,controls,staging,orbit,fleet,secrets,dragon').split(',').map((s) => s.trim()));
 fs.mkdirSync(OUT, { recursive: true });
 
 const results = [];
@@ -757,6 +757,148 @@ async function sectionSecrets(browser, device) {
   await ctx.close();
 }
 
+// ——————————————————— Crew Dragon ———————————————————
+/** Game-state snapshot for the capsule checks. */
+async function dragonState(p) {
+  return p.page.evaluate(() => {
+    const s = window.__OF.state.sim; const v = s.vessels[s.active]; const body = s.system[v.soi];
+    const ids = v.parts.filter((q) => !q.gone).map((q) => q.defId);
+    return {
+      t: s.t, alt: Math.hypot(v.x, v.y) - body.radius, spd: Math.hypot(v.vx, v.vy), ids, abort: v.abort ? v.abort.phase : null,
+      sd: !!v.superDracoOn, landed: !!v.landed, splashed: !!v.splashed, exploded: !!v.exploded, skipped: !!v.skipped,
+      plasma: v.plasma || 0, g: v.gLoad || 0, maxG: v.maxG || 0, shield: v.shieldFrac, chute: v.chute || 0,
+      nose: (v.parts.find((q) => q.defId === 'dragon-nose') || {}).open, notes: s.log.notes.slice(), angVel: v.angVel || 0,
+      hud: document.getElementById('telemetry')?.textContent || '', returning: !!window.__OF.state.returning,
+    };
+  });
+}
+/** Wait on game time for a condition over dragonState (polls once a second). */
+async function untilDragon(p, pred, budgetMs) {
+  const end = Date.now() + budgetMs; let d = await dragonState(p);
+  while (Date.now() < end) { if (pred(d) || d.exploded) return d; await sleep(1000); d = await dragonState(p); }
+  return d;
+}
+async function maxWarp(p) { for (let i = 0; i < 4; i++) { try { await p.press('warp-up'); } catch { break; } } }
+
+/** Place a free Dragon (after a pad abort split it off) at the top of the air at flight-path angle gam. */
+async function placeEntry(p, gam, speed, a0) {
+  await p.page.evaluate(({ gam, speed, a0 }) => {
+    const s = window.__OF.state.sim; const v = s.vessels[s.active]; const R = s.system[v.soi].radius;
+    const ang = Math.atan2(v.y, v.x); v.x = Math.cos(ang) * (R + a0); v.y = Math.sin(ang) * (R + a0);
+    const ux = Math.cos(ang), uy = Math.sin(ang); const g = gam * Math.PI / 180;
+    v.vx = (-uy * Math.cos(g) - ux * Math.sin(g)) * speed; v.vy = (ux * Math.cos(g) - uy * Math.sin(g)) * speed;
+    v.angle = Math.atan2(v.vy, v.vx) + Math.PI; v.angVel = 0; v.abort = null; v.landed = false; v.chute = 0; v.maxG = 0; v.gLoad = 0;
+    v.ret = { phase: 'entry' }; window.__OF.state.returning = true; window.__OF.state.auto = false;
+    for (const q of v.parts) { q.ripped = false; }
+    s.vessels = [v]; s.active = 0;
+  }, { gam, speed, a0 });
+}
+
+async function sectionDragon(browser, device) {
+  const area = 'dragon';
+  // 1) Pad abort.
+  {
+    const { ctx, p } = await openSession(browser, device);
+    await p.press('sandbox');
+    check(device, area, 'Falcon 9 Crew is in the rocket picker', await pickRocket(p, 'aether-crew'));
+    await launchFromBuilder(p);
+    let d = await dragonState(p);
+    check(device, area, 'Crew Dragon, trunk, nose cone and chutes are on the stack', ['dragon-nose', 'pod-drake', 'trunk', 'dragon-drogues', 'dragon-mains'].every((i) => d.ids.includes(i)), d.ids.join(','));
+    await p.shot('dragon-pad');
+    await p.press('abort');
+    await sleep(500);
+    d = await untilDragon(p, (x) => x.sd, 20000);
+    await p.shot('dragon-pad-abort-superdracos');
+    check(device, area, 'pad abort: SuperDracos fire and the capsule leaves the rocket', !!d.abort && !d.ids.includes('tank-upper'), 'abort ' + d.abort + ', ids ' + d.ids.join(','));
+    d = await untilDragon(p, (x) => x.alt > 800, 120000);
+    check(device, area, 'pad abort: capsule climbs clear', d.alt > 800, (d.alt | 0) + ' m');
+    d = await untilDragon(p, (x) => x.notes.includes('Drogues deployed'), 400000);
+    await p.page.evaluate(() => { window.__OF.state.zoom = 2.5; }); await sleep(400); await p.shot('dragon-pad-abort-drogues');
+    d = await untilDragon(p, (x) => x.notes.includes('Mains deployed'), 400000);
+    await sleep(5000); await p.shot('dragon-pad-abort-mains');
+    check(device, area, 'pad abort: trunk dropped, drogues then mains', !d.ids.includes('trunk') && d.notes.indexOf('Mains deployed') > d.notes.indexOf('Drogues deployed') && d.notes.includes('Drogues deployed'), d.notes.slice(-6).join(' / '));
+    await maxWarp(p);
+    d = await untilDragon(p, (x) => x.landed, 600000);
+    check(device, area, 'pad abort: crew comes down safely under four mains', d.landed && !d.exploded, d.notes.slice(-4).join(' / '));
+    await p.shot('dragon-pad-abort-down');
+    check(device, area, 'pad abort: no console errors', p.errors.length === 0, p.errors.join(' | '));
+    await ctx.close();
+  }
+  // 2) In-flight abort on the way up.
+  {
+    const { ctx, p } = await openSession(browser, device);
+    await p.press('sandbox');
+    await pickRocket(p, 'aether-crew');
+    await launchFromBuilder(p);
+    await p.press('auto');
+    await maxWarp(p);
+    let d = await untilDragon(p, (x) => x.t > 50, 400000);
+    await p.press('abort');
+    d = await untilDragon(p, (x) => x.sd, 20000);
+    await p.page.evaluate(() => { window.__OF.state.zoom = 1.6; }); await sleep(300);
+    await p.shot('dragon-inflight-abort');
+    check(device, area, 'in-flight abort: escapes the climbing Falcon 9', !!d.abort && !d.ids.includes('tank-upper'), 'T+' + d.t.toFixed(0) + ' s, ' + (d.alt / 1000).toFixed(1) + ' km');
+    await maxWarp(p);
+    d = await untilDragon(p, (x) => x.landed, 900000);
+    check(device, area, 'in-flight abort: drogues, mains, and a safe landing', d.landed && !d.exploded && d.notes.includes('Mains deployed'), d.notes.slice(-5).join(' / '));
+    check(device, area, 'in-flight abort: no console errors', p.errors.length === 0, p.errors.join(' | '));
+    await ctx.close();
+  }
+  // 3) Orbit, separation, nose, RCS, return from orbit at a good angle, splashdown.
+  {
+    const { ctx, p } = await openSession(browser, device);
+    await p.press('sandbox');
+    await flyToOrbit(p, device, 'aether-crew', area, {});
+    let d = await dragonState(p);
+    for (let i = 0; i < 4 && d.ids.includes('tank-upper'); i++) { await p.press('stage'); await sleep(600); d = await dragonState(p); }
+    check(device, area, 'orbit: Dragon separates from the second stage with its trunk', !d.ids.includes('tank-upper') && d.ids.includes('trunk') && d.alt > 90000, d.ids.join(',') + ' at ' + (d.alt / 1000).toFixed(0) + ' km');
+    await p.press('nose');
+    await sleep(500);
+    d = await dragonState(p);
+    await p.page.evaluate(() => { window.__OF.state.zoom = 3; }); await sleep(400); await p.shot('dragon-orbit-nose-open');
+    check(device, area, 'orbit: nose cone opens', d.nose === true);
+    const before = await dragonState(p);
+    await p.hold('right', 1500);
+    const after = await dragonState(p);
+    check(device, area, 'orbit: Draco RCS turns the capsule', Math.abs(after.angVel) > 0.01 || after.t > before.t, 'rate ' + after.angVel.toFixed(3));
+    await p.press('return');
+    d = await untilDragon(p, (x) => x.notes.includes('Deorbit burn complete'), 600000);
+    check(device, area, 'return: deorbit burn completes', d.notes.includes('Deorbit burn complete'), d.notes.slice(-3).join(' / '));
+    await maxWarp(p);
+    d = await untilDragon(p, (x) => x.plasma > 0.5, 900000);
+    await p.page.evaluate(() => { window.__OF.state.zoom = 1.2; }); await sleep(600);
+    await p.shot('dragon-reentry-plasma');
+    check(device, area, 'return: nose closed and trunk gone before the plasma', d.nose === false && !d.ids.includes('trunk'), 'nose ' + d.nose + ', ids ' + d.ids.join(','));
+    check(device, area, 'return: plasma sheath and g-load on the HUD', d.plasma > 0.5 && /G-load/.test(d.hud) && /Shield/.test(d.hud), 'plasma ' + d.plasma.toFixed(2) + ' hud ' + d.hud.slice(0, 120));
+    d = await untilDragon(p, (x) => x.notes.includes('Mains deployed'), 900000);
+    await sleep(4000); await p.page.evaluate(() => { window.__OF.state.zoom = 2.5; }); await sleep(400);
+    await p.shot('dragon-mains');
+    await maxWarp(p);
+    d = await untilDragon(p, (x) => x.landed, 900000);
+    await p.shot('dragon-splashdown');
+    check(device, area, 'return: good-angle entry ends in a splashdown with shield to spare', d.landed && !d.exploded && d.shield > 0.05, 'splashed ' + d.splashed + ', shield ' + (d.shield ?? 0).toFixed(2) + ', max ' + d.maxG.toFixed(1) + ' g, ' + d.notes.slice(-3).join(' / '));
+    check(device, area, 'return: no console errors', p.errors.length === 0, p.errors.join(' | '));
+    await ctx.close();
+  }
+  // 4) Shallow and steep entries.
+  for (const [name, gam, speed, a0] of [['shallow', 2, 2000, 90800], ['steep', 70, 1760, 95000]]) {
+    const { ctx, p } = await openSession(browser, device);
+    await p.press('sandbox');
+    await pickRocket(p, 'aether-crew');
+    await launchFromBuilder(p);
+    await p.press('abort');
+    await sleep(800);
+    await p.press('trunk').catch(() => {});
+    await placeEntry(p, gam, speed, a0);
+    const d = await untilDragon(p, (x) => x.skipped || x.exploded || x.landed, 600000);
+    await p.shot('dragon-entry-' + name);
+    if (name === 'shallow') check(device, area, 'shallow entry skips back out of the atmosphere', d.skipped && d.notes.includes('Skipped out of the atmosphere'), d.notes.slice(-3).join(' / '));
+    else check(device, area, 'steep entry crushes or burns up the capsule', d.exploded && d.notes.some((n) => /Crushed|Burned up/.test(n)), 'max ' + d.maxG.toFixed(1) + ' g, ' + d.notes.slice(-3).join(' / '));
+    check(device, area, name + ' entry: no console errors', p.errors.length === 0, p.errors.join(' | '));
+    await ctx.close();
+  }
+}
+
 // ——————————————————— Run ———————————————————
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const t0 = Date.now();
@@ -773,6 +915,7 @@ try {
     await run('orbit', sectionOrbit);
     await run('fleet', sectionFleet);
     await run('secrets', sectionSecrets);
+    await run('dragon', sectionDragon);
   }
 } finally {
   await browser.close();

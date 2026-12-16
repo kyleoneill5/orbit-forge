@@ -406,6 +406,7 @@ const PLUME = {
   kerolox: { core: [255, 250, 232], mid: [255, 196, 96], outer: [255, 118, 34], vac: [255, 170, 90], diam: [255, 250, 210] },
   methalox: { core: [240, 238, 255], mid: [255, 200, 140], outer: [255, 130, 70], vac: [150, 140, 255], diam: [255, 230, 255] },
   hydrolox: { core: [235, 245, 255], mid: [190, 210, 255], outer: [140, 160, 255], vac: [160, 180, 255], diam: [255, 200, 240] },
+  hypergolic: { core: [255, 236, 214], mid: [255, 168, 110], outer: [235, 110, 80], vac: [255, 190, 150], diam: [255, 230, 200] },
   solid: { core: [255, 252, 240], mid: [255, 220, 150], outer: [255, 150, 60], vac: [255, 200, 120], diam: [255, 255, 230] },
   hypergol: { core: [255, 230, 210], mid: [255, 160, 110], outer: [240, 100, 80], vac: [255, 150, 120], diam: [255, 220, 200] },
   ion: { core: [210, 235, 255], mid: [90, 150, 255], outer: [40, 80, 255], vac: [80, 140, 255], diam: [180, 220, 255] },
@@ -993,24 +994,71 @@ export function drawPart(ctx, p, d, info) {
     }
     case 'chute': {
       if (info.chute) {
-        const span = w * (info.chute >= 2 ? 9 : 4);
-        const top = h / 2 + span * 1.1;
-        ctx.strokeStyle = 'rgba(230,230,230,0.6)';
-        ctx.lineWidth = 0.05;
-        ctx.beginPath();
-        for (const f of [-1, -0.5, 0, 0.5, 1]) { ctx.moveTo(0, h / 2); ctx.lineTo(f * span / 2, top - span * 0.25); }
-        ctx.stroke();
-        const g = ctx.createLinearGradient(-span / 2, 0, span / 2, 0);
-        g.addColorStop(0, '#9c3b22'); g.addColorStop(0.35, '#f0f0ea'); g.addColorStop(0.65, '#e07a3a'); g.addColorStop(1, '#7a2c18');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(-span / 2, top - span * 0.25);
-        ctx.quadraticCurveTo(0, top + span * 0.35, span / 2, top - span * 0.25);
-        ctx.quadraticCurveTo(0, top - span * 0.1, -span / 2, top - span * 0.25);
-        ctx.fill();
+        const n = info.chuteCount || 1;
+        const main = info.chute >= 2;
+        const infl = info.infl ?? 1;
+        const lean = info.chuteLean || 0;
+        ctx.save();
+        ctx.translate(0, h / 2);
+        ctx.rotate(-lean);
+        if (info.ripped) {
+          // Shredded canopy streaming on its risers.
+          ctx.strokeStyle = 'rgba(230,220,210,0.7)'; ctx.lineWidth = 0.06;
+          for (let i = 0; i < n * 2; i++) {
+            const a = (i / (n * 2) - 0.5) * 0.5;
+            ctx.beginPath(); ctx.moveTo(0, 0);
+            ctx.quadraticCurveTo(Math.sin(a) * w * 3 + Math.sin((info.t || 0) * 9 + i) * w * 0.6, w * 4, Math.sin(a) * w * 2, w * (7 + (i % 3)));
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else {
+          const one = w * (main ? 9 : 3.2) * (0.25 + 0.75 * infl);
+          const spread = n > 1 ? one * 0.85 : 0;
+          const lines = w * (main ? 11 : 6);
+          for (let i = 0; i < n; i++) {
+            const off = n > 1 ? (i - (n - 1) / 2) * spread : 0;
+            const top = lines + one * 0.2;
+            ctx.strokeStyle = 'rgba(230,230,230,0.55)'; ctx.lineWidth = 0.05;
+            ctx.beginPath();
+            for (const f of [-0.5, -0.2, 0.2, 0.5]) { ctx.moveTo(0, 0); ctx.lineTo(off + f * one, top - one * 0.25); }
+            ctx.stroke();
+            const g = ctx.createLinearGradient(off - one / 2, 0, off + one / 2, 0);
+            if (info.chuteKind === 'drogue' || info.chuteKind === 'main') {
+              // Dragon canopies: white with orange gores.
+              g.addColorStop(0, '#d9d6cf'); g.addColorStop(0.25, '#f7f5ef'); g.addColorStop(0.45, '#e8752e'); g.addColorStop(0.55, '#f7f5ef'); g.addColorStop(0.8, '#e8752e'); g.addColorStop(1, '#b9b4aa');
+            } else { g.addColorStop(0, '#9c3b22'); g.addColorStop(0.35, '#f0f0ea'); g.addColorStop(0.65, '#e07a3a'); g.addColorStop(1, '#7a2c18'); }
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.moveTo(off - one / 2, top - one * 0.25);
+            ctx.quadraticCurveTo(off, top + one * (0.25 + 0.15 * infl), off + one / 2, top - one * 0.25);
+            ctx.quadraticCurveTo(off, top - one * 0.08, off - one / 2, top - one * 0.25);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
       }
       ctx.fillStyle = cylGrad(ctx, w, [200, 200, 196], 0.12);
       ctx.beginPath(); ctx.ellipse(0, -h / 2, w / 2, h, 0, 0, Math.PI); ctx.fill();
+      break;
+    }
+    case 'dragon-nose': {
+      // Hinged nose cone: closed it caps the docking port; open it swings forward on its hinge.
+      ctx.save();
+      if (info.open) { ctx.translate(w * 0.45, -h / 2); ctx.rotate(-1.9); ctx.translate(-w * 0.45, h / 2); }
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -h / 2);
+      ctx.quadraticCurveTo(-w * 0.45, h * 0.35, 0, h / 2);
+      ctx.quadraticCurveTo(w * 0.45, h * 0.35, w / 2, -h / 2);
+      ctx.closePath();
+      ctx.fillStyle = cylGrad(ctx, w, WHITE, 0.16);
+      ctx.fill();
+      rect(ctx, -w / 2, -h / 2, w, h * 0.08, 'rgba(40,40,44,0.7)');
+      ctx.restore();
+      if (info.open) {
+        // Docking adapter ring exposed.
+        rect(ctx, -w * 0.3, -h / 2, w * 0.6, h * 0.25, '#8a8d93');
+        rect(ctx, -w * 0.22, -h / 2 + h * 0.25, w * 0.44, h * 0.06, '#c8ccd2');
+      }
       break;
     }
     case 'dock': {
