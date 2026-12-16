@@ -511,14 +511,13 @@ function buildHud() {
   const steerR = el('button', { class: 'steer', type: 'button', 'data-action': 'steer-right', 'aria-label': 'Rotate right', html: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
   hold(steerL, () => { state.steerTouch = 1; state.steerLatch = 1; if (state.auto) setAuto(false); }, () => { state.steerTouch = 0; });
   hold(steerR, () => { state.steerTouch = -1; state.steerLatch = -1; if (state.auto) setAuto(false); }, () => { state.steerTouch = 0; });
+  // Left dock: labelled sections (Flight, Staging, Return / land) above the thumb steering arrows.
+  // Section bodies are filled by updateHud; empty sections hide themselves.
+  const sec = (id, label) => el('section', { class: 'dock-sec', 'data-sec': id }, [el('h6', { text: label }), el('div', { class: 'dock-body', id: 'sec-' + id })]);
   left.append(
-    el('div', { class: 'row' }, [steerL, steerR]),
-    el('div', { class: 'row' }, [
-      btn('SAS', 'sas', () => cmd('sas'), 'pill'),
-      btn('Auto ascent', 'auto', () => setAuto(!state.auto), 'pill'),
-    ]),
+    el('div', { class: 'dock' }, [sec('flight', 'Flight'), sec('staging', 'Staging'), sec('return', 'Return / land')]),
+    el('div', { class: 'row steer-row' }, [steerL, steerR]),
   );
-  const extra = el('div', { class: 'hud-extra', id: 'extra' });
   const slider = el('div', { class: 'throttle', 'data-control': 'throttle', role: 'slider', 'aria-label': 'Throttle' }, [el('div', { class: 'fill' }), el('div', { class: 'knob' }), el('span', { class: 'pct', text: '0%' })]);
   slider.addEventListener('pointerdown', (e) => {
     e.preventDefault(); e.stopPropagation();
@@ -541,7 +540,7 @@ function buildHud() {
   const stage = btn('Stage', 'stage', () => { cmd('stage'); haptic(); }, 'stage');
   const toastEl = el('div', { class: 'toast', id: 'toast' });
   const hint = el('div', { class: 'hint', id: 'hint', html: matchMedia('(pointer: coarse)').matches ? 'Slide the throttle up to lift off' : 'Throttle: <b>Shift</b>/<b>Ctrl</b> or <b>W</b>/<b>S</b> · Max <b>Z</b> · Steer <b>A</b>/<b>D</b> · Stage <b>Space</b> · Map <b>M</b>' });
-  ui.append(top, right, left, rightCol, stage, extra, toastEl, hint);
+  ui.append(top, right, left, rightCol, stage, toastEl, hint);
   updateHud(true);
 }
 
@@ -604,12 +603,21 @@ function updateHud(force) {
     const gh = bd.terrain ? Math.max(0, sampleHeight(bd.terrain, Math.atan2(av.y, av.x))) : 0;
     shownAlt = r.alt - clearance(av) - (r.alt < 30000 ? gh : 0);
   }
-  tele.innerHTML = cell(fmtDist(Math.max(0, shownAlt)), 'Altitude') + cell(fmtSpeed(r.speed), r.alt > 70000 ? 'Speed · scaled' : 'Speed')
-    + cell((r.vrad >= 0 ? '+' : '') + Math.round(r.vrad) + ' m/s', 'Vertical') + cell(ap, 'Apoapsis', 'ap') + cell(pe, 'Periapsis', 'pe')
-    + cell(Math.round((sim.input.throttle || 0) * 100) + '%', 'Throttle') + cell(fuelPct + '%', 'Fuel')
-    + (av ? cell((av.gLoad || 0).toFixed(1) + ' g', 'G-load', (av.gLoad || 0) > 6 ? 'warn' : 'g') : '')
-    + (av && av.shieldFrac != null && (av.heatLoad || 0) > 0 ? cell(Math.round(av.shieldFrac * 100) + '%', 'Shield', av.shieldFrac < 0.2 ? 'warn' : 'shield') : '')
-    + (av && (av.heatFrac || 0) > 0.05 ? cell(Math.round(av.heatFrac * 100) + '%', 'Heat', av.heatFrac > 0.75 ? 'warn' : 'heat') : '');
+  const mph = (ms) => Math.round(Math.abs(ms) * 2.23694).toLocaleString('en-US');
+  const scaled = r.alt > 70000;
+  const warnCls = (c, w) => (w ? c + ' warn' : c);
+  const g = av ? av.gLoad || 0 : 0;
+  tele.innerHTML = '<div class="tl-grp tl-main">'
+    + cell(fmtDist(Math.max(0, shownAlt)), 'Altitude', 'alt')
+    + cell(mph(r.speed) + '<i>mph</i>', scaled ? 'Speed <em title="Orbital speeds are scaled to this smaller planet">scaled</em>' : 'Speed', 'spd')
+    + cell((r.vrad >= 0 ? '▲ ' : '▼ ') + mph(r.vrad) + '<i>mph</i>', 'Vertical', 'vert')
+    + '</div><div class="tl-grp tl-orbit">' + cell(ap, 'Apoapsis', 'ap') + cell(pe, 'Periapsis', 'pe') + '</div>'
+    + '<div class="tl-grp tl-veh">' + cell(Math.round((sim.input.throttle || 0) * 100) + '%', 'Throttle', 'thr')
+    + cell(fuelPct + '%', 'Fuel', warnCls('fuel', fuelPct <= 5 && r.fuelMax > 0))
+    + (av ? cell(g.toFixed(1) + ' g', 'G-load', warnCls('g', g > 6)) : '')
+    + (av && av.shieldFrac != null && (av.heatLoad || 0) > 0 ? cell(Math.round(av.shieldFrac * 100) + '%', 'Shield', warnCls('shield', av.shieldFrac < 0.2)) : '')
+    + (av && (av.heatFrac || 0) > 0.05 ? cell(Math.round(av.heatFrac * 100) + '%', 'Heat', warnCls('heat', av.heatFrac > 0.75)) : '')
+    + '</div>';
   const pct = Math.round((sim.input.throttle || 0) * 100);
   const sl = document.querySelector('.throttle');
   if (sl) {
@@ -626,7 +634,6 @@ function updateHud(force) {
   const mapB = document.querySelector('[data-action="map"]');
   if (mapB) mapB.classList.toggle('on', state.screen === 'map');
   // Context buttons.
-  const extra = document.getElementById('extra');
   const v = sim.vessels[sim.active];
   const wants = [];
   if (v && v.parts.some((p) => !p.gone && getPart(p.defId).leg)) wants.push(['gear', v.gear ? 'Legs up' : 'Legs down', () => cmd('gear')]);
@@ -657,10 +664,19 @@ function updateHud(force) {
   if ((freeCap || tiledShip) && !v.landed && !v.abort && (r.alt > 60000 || state.returning)) wants.push(['return', state.returning ? 'Returning…' : 'Return home', () => { state.returning = !state.returning; state.auto = false; state.recover = false; if (v.ret && !state.returning) v.ret = null; }]);
   wants.push(['rcs', 'RCS ' + (sim.input.rcs ? 'on' : 'off'), () => cmd('rcs')]);
   const sig = wants.map((w) => w[0] + w[1]).join('|') + (state.recover ? 'R' : '') + (state.returning ? 'T' : '');
-  if (extra && (force || extra.dataset.sig !== sig)) {
-    extra.dataset.sig = sig;
-    extra.innerHTML = '';
-    for (const [id, label, fn] of wants) extra.append(btn(label, id, () => { fn(); updateHud(true); }, 'pill' + ((id === 'land' && state.recover) || (id === 'return' && state.returning) ? ' on' : '') + (id === 'abort' ? ' danger' : '')));
+  const secF = document.getElementById('sec-flight');
+  if (secF && (force || secF.dataset.sig !== sig)) {
+    secF.dataset.sig = sig;
+    const GROUP = { gear: 'return', engines: 'flight', rcs: 'flight', switch: 'staging', abort: 'staging', trunk: 'staging', nose: 'staging', chute: 'return', land: 'return', return: 'return', sail: 'flight', release: 'staging' };
+    const bodies = { flight: secF, staging: document.getElementById('sec-staging'), return: document.getElementById('sec-return') };
+    for (const b of Object.values(bodies)) b.innerHTML = '';
+    // Fixed flight controls first: SAS and the ascent autopilot.
+    secF.append(btn('SAS', 'sas', () => cmd('sas'), 'pill'), btn('Auto ascent', 'auto', () => setAuto(!state.auto), 'pill'));
+    for (const [id, label, fn] of wants) (bodies[GROUP[id] || 'flight']).append(btn(label, id, () => { fn(); updateHud(true); }, 'pill' + ((id === 'land' && state.recover) || (id === 'return' && state.returning) ? ' on' : '') + (id === 'abort' ? ' danger' : '')));
+    for (const b of Object.values(bodies)) b.parentElement.classList.toggle('empty', !b.children.length);
+    const sasB = secF.querySelector('[data-action="sas"]');
+    if (sasB) { sasB.innerHTML = 'SAS: ' + (state.auto ? 'auto' : sim.input.sas); sasB.classList.toggle('on', sim.input.sas !== 'off'); }
+    secF.querySelector('[data-action="auto"]')?.classList.toggle('on', state.auto);
   }
   // Notes and hints.
   const n = sim.notes[sim.notes.length - 1];
