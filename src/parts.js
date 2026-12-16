@@ -123,14 +123,14 @@ add({
   unlock: 'm-hop',
 });
 add({
-  id: 'pod-drake', name: 'Drake Capsule', category: 'Command', shape: 'capsule',
+  id: 'pod-drake', name: 'Crew Dragon', category: 'Command', shape: 'capsule',
   blurb: 'A gumdrop crew ship with a service trunk node. Built to dock.',
   w: 3.7, h: 4.2, dry: 4200, command: 4, torque: 70000, battery: 260, shield: 0.85,
   nodes: [node('bottom', 0, -2.1, 'down', 'stack'), node('top', 0, 2.1, 'up', 'stack')],
   unlock: 'm-pad',
 });
 add({
-  id: 'trunk', name: 'Service Trunk', category: 'Command', shape: 'tank',
+  id: 'trunk', name: 'Dragon Trunk', category: 'Command', shape: 'tank',
   blurb: 'Unpressurized trunk. Solar cheeks and a docking collar.',
   w: 3.7, h: 3.4, dry: 900, battery: 40,
   nodes: stack(3.7, 3.4, false), unlock: 'm-pad',
@@ -220,41 +220,41 @@ eng({
   fuelType: 'kerolox', funMin: 0, realMin: 0.15, plume: 'kerolox', unlock: 'm-moon',
 });
 eng({
-  id: 'engine-gale', name: 'Gale', blurb: 'Sea-level kerolox. 845 kN. One of nine on the booster.',
+  id: 'engine-gale', name: 'Merlin 1D', blurb: 'Sea-level kerolox. 845 kN. One of nine on the booster.',
   w: 1.3, h: 2.6, dry: 470, thrustSL: 845000, thrustVac: 914000, ispSL: 283, ispVac: 312,
   fuelType: 'kerolox', funMin: 0, realMin: 0.4, gimbal: 7, plume: 'kerolox', unlock: 'm-hop',
 });
 eng({
-  id: 'engine-gale-vac', name: 'Gale Vacuum', blurb: 'The upper-stage bell. 981 kN in vacuum, Isp 348 s.',
+  id: 'engine-gale-vac', name: 'Merlin Vacuum', blurb: 'The upper-stage bell. 981 kN in vacuum, Isp 348 s.',
   w: 2.4, h: 3.2, dry: 490, thrustSL: 420000, thrustVac: 981000, ispSL: 240, ispVac: 348,
   fuelType: 'kerolox', funMin: 0, realMin: 0.4, gimbal: 5, plume: 'kerolox', unlock: 'm-hop',
   nodes: [node('top', 0, 1.6, 'up', 'stack'), node('bottom', 0, -1.6, 'down', 'stack')],
 });
 eng({
-  id: 'engine-nonet', name: 'Gale Nonet', blurb: 'Nine Gales on one octaweb. 7,607 kN at sea level.',
+  id: 'engine-nonet', name: 'Merlin 1D Octaweb', blurb: 'Nine Merlins on one octaweb. 7,607 kN at sea level.',
   w: 3.7, h: 3.4, dry: 4300, thrustSL: 7607000, thrustVac: 8227000, ispSL: 283, ispVac: 312,
   fuelType: 'kerolox', funMin: 0, realMin: 0.4, gimbal: 6, bells: 9, presets: [9, 3, 1],
   plume: 'kerolox', shape: 'nonet', unlock: 'm-hop',
 });
 eng({
-  id: 'engine-wyvern', name: 'Wyvern', blurb: 'Full-flow methalox. 2,452 kN at sea level.',
+  id: 'engine-wyvern', name: 'Raptor', blurb: 'Full-flow methalox. 2,452 kN at sea level.',
   w: 1.6, h: 3.0, dry: 1525, thrustSL: 2452000, thrustVac: 2697000, ispSL: 327, ispVac: 350,
   fuelType: 'methalox', funMin: 0, realMin: 0.5, gimbal: 8, plume: 'methalox', unlock: 'm-high',
 });
 eng({
-  id: 'engine-wyvern-vac', name: 'Wyvern Vacuum', blurb: 'The big vacuum bell. About 2,697 kN and Isp near 380 s.',
+  id: 'engine-wyvern-vac', name: 'Raptor Vacuum', blurb: 'The big vacuum bell. About 2,697 kN and Isp near 380 s.',
   w: 2.4, h: 4.2, dry: 1700, thrustSL: 1200000, thrustVac: 2697000, ispSL: 290, ispVac: 380,
   fuelType: 'methalox', funMin: 0, realMin: 0.5, gimbal: 6, plume: 'methalox', unlock: 'm-high',
 });
 eng({
-  id: 'engine-triad', name: 'Wyvern Triad', blurb: 'Three sea-level Wyverns. The landing set.',
+  id: 'engine-triad', name: 'Raptor Triad', blurb: 'Three sea-level Raptors. The landing set.',
   w: 4.2, h: 3.2, dry: 4700, thrustSL: 7356000, thrustVac: 8091000, ispSL: 327, ispVac: 350,
   fuelType: 'methalox', funMin: 0, realMin: 0.5, gimbal: 8, bells: 3, presets: [3, 1],
   plume: 'methalox', shape: 'triad', unlock: 'm-high',
 });
 eng({
   id: 'engine-ship', name: 'Starship Raptor Six',
-  blurb: 'Three sea-level Wyverns and three vacuum bells under the upper ship.',
+  blurb: 'Three sea-level Raptors and three vacuum bells under the upper ship.',
   w: 9, h: 4.6, dry: 9600,
   thrustSL: 3 * 2452000 + 3 * 1200000,
   thrustVac: 6 * 2697000,
@@ -264,7 +264,7 @@ eng({
   nodes: [node('top', 0, 2.3, 'up', 'stack'), node('bottom', 0, -2.3, 'down', 'stack')],
 });
 eng({
-  id: 'engine-crown', name: 'Wyvern Crown', blurb: 'Thirty-three Wyverns. 80.8 MN. The heavy booster.',
+  id: 'engine-crown', name: 'Super Heavy Raptor Cluster', blurb: 'Thirty-three Raptors. 80.8 MN. The heavy booster.',
   w: 9, h: 4.2, dry: 50325, thrustSL: 80916000, thrustVac: 89001000, ispSL: 327, ispVac: 350,
   fuelType: 'methalox', funMin: 0, realMin: 0.5, gimbal: 6, bells: 33, presets: [33, 13, 3, 1],
   plume: 'methalox', shape: 'crown', unlock: 'm-heavy',
@@ -314,7 +314,7 @@ eng({
   shape: 'fusion',
 });
 eng({
-  id: 'engine-ring', name: 'Ring Gale', blurb: 'One of the forty-two. Meant to fly in a circle.',
+  id: 'engine-ring', name: 'Ring Merlin', blurb: 'One of the forty-two. Meant to fly in a circle.',
   w: 1.2, h: 2.4, dry: 380, thrustSL: 780000, thrustVac: 860000, ispSL: 290, ispVac: 320,
   fuelType: 'kerolox', funMin: 0, realMin: 0.3, gimbal: 4, plume: 'kerolox', secret: 'leviathan', unlock: 'secret',
 });
