@@ -619,7 +619,16 @@ export function createRenderer(canvas) {
       ctx.translate(p.ox - geo.cx + hangX, p.oy - geo.cy + hang);
       ctx.rotate(rot);
       ctx.scale(flip, 1);
-      const info = { t, gear: v.gear, scorch: v.scorch, chute: v.chute, sail: v.sail, bottom: geo.minY - p.oy, hot: d.shape === 'hotring' ? hot : 0 };
+      const info = { t, gear: v.gear, scorch: v.scorch, chute: v.chute, sail: v.sail, bottom: geo.minY - p.oy, hot: d.shape === 'hotring' ? hot : 0, open: !!p.open };
+      if (d.chute) {
+        const kind = d.chuteKind || (p.defId === 'drogue' ? 'drogue' : 'main');
+        const anyDrogue = v.parts.some((q) => !q.gone && getPart(q.defId).chuteKind === 'drogue');
+        const up = !v.chute ? 0 : !d.chuteKind ? v.chute : kind === 'drogue' ? (v.chute === 1 || !anyDrogue ? 1 : 0) : (v.chute >= 2 ? 2 : 0);
+        info.chute = up; info.chuteCount = d.chuteCount || 1; info.ripped = !!p.ripped;
+        info.infl = Math.min(1, Math.max(0.15, (v.chuteT ?? 99) / 4)); info.chuteKind = kind;
+        // Canopies stream up the airflow, not along the capsule.
+        info.chuteLean = v.flowLocal ? Math.atan2(-v.flowLocal.x, -v.flowLocal.y) : 0;
+      }
       if (d.shape === 'interstage') {
         const parent = byUid.get(p.parent);
         if (parent && getPart(parent.defId).engine) info.extendUp = getPart(parent.defId).h + 0.15;
@@ -692,13 +701,32 @@ export function createRenderer(canvas) {
         ctx.setTransform(e.m);
         ctx.translate(0, lit[0].y);
         ctx.rotate(gim);
-        drawPlume(ctx, span * 0.92, type, thr, atm.frac, t, e.p.uid + 0.5, { scale: 0.7, alpha: 0.55, diamonds: false });
+        const f1 = e.d.shape === 'f1five';
+        drawPlume(ctx, span * (f1 ? 1.05 : 0.92), type, thr, atm.frac, t, e.p.uid + 0.5, { scale: f1 ? 1.15 : 0.7, alpha: f1 ? 0.85 : 0.55, diamonds: false });
+        if (f1 && atm.frac > 0.2) {
+          // F-1 signature: the fuel-rich turbine exhaust wraps the flame in a dark, sooty sheath right
+          // below the nozzles before it ignites a few metres down.
+          ctx.globalCompositeOperation = 'source-over';
+          const sh = lit[0].ew * 1.5;
+          const sg = ctx.createLinearGradient(0, 0, 0, -sh);
+          sg.addColorStop(0, 'rgba(34,26,20,' + (0.75 * thr * atm.frac) + ')');
+          sg.addColorStop(0.55, 'rgba(60,40,26,' + (0.45 * thr * atm.frac) + ')');
+          sg.addColorStop(1, 'rgba(90,60,30,0)');
+          ctx.fillStyle = sg;
+          for (const b of lit) {
+            if (b.fixed) continue;
+            ctx.beginPath();
+            ctx.ellipse(b.x, -sh * 0.45, b.ew * 0.62, sh * 0.55, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalCompositeOperation = 'lighter';
+        }
       }
       const front = many ? lit.filter((b) => b.z > -0.35) : lit;
       for (const b of front) {
         ctx.setTransform(e.m);
         ctx.translate(b.x, b.y);
-        ctx.rotate(gim);
+        ctx.rotate(b.fixed ? 0 : gim);
         drawPlume(ctx, b.ew, type, thr, atm.frac, t, e.p.uid * 7 + b.x, { scale: many ? 0.55 : 1, alpha: many ? 0.7 : 1, env: many ? 0.3 : lit.length >= 3 ? 0.38 : 1 });
       }
       ctx.setTransform(e.m);
@@ -718,26 +746,54 @@ export function createRenderer(canvas) {
         }
       }
     }
-    // Re-entry plasma on the windward side.
-    const heat = v.heat || 0;
-    if (heat > 120000 && atm.frac > 0.0005) {
-      const k = clamp((heat - 120000) / 900000, 0, 1);
-      const spd = Math.hypot(v.vx, v.vy) || 1;
+    // SuperDraco abort plumes and Draco puffs from the capsule's side pods.
+    if (v.superDracoOn || (v.dracoThrottle || 0) > 0) {
+      const cap = v.parts.find((q) => !q.gone && getPart(q.defId).superDraco);
+      if (cap) {
+        const cd = getPart(cap.defId);
+        for (const side of [-1, 1]) {
+          ctx.setTransform(base);
+          ctx.translate(cap.ox - geo.cx + side * cd.w * 0.42, cap.oy - geo.cy - cd.h * 0.1);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.rotate(-side * 0.4);
+          if (v.superDracoOn) drawPlume(ctx, 0.9, 'hypergolic', 1, 1, t, side, { scale: 1.3, diamonds: false });
+          else drawPlume(ctx, 0.25, 'hypergolic', 1, 0.6, t, side, { scale: 0.5, diamonds: false });
+          ctx.globalCompositeOperation = 'source-over';
+        }
+      }
+    }
+    // Re-entry plasma: a shock layer on the windward face, orange when it first lights and white-hot
+    // at peak heating, trailing an ionised wake far behind the vehicle.
+    const pk = v.plasma || 0;
+    if (pk > 0.02 && atm.frac > 0.00005) {
+      const k = clamp(pk, 0, 1);
       const va = Math.atan2(v.vy, v.vx);
       screenSpace();
       frame(v.x, v.y, va - Math.PI / 2, boost);
-      const lead = geo.h * 0.55;
-      drawGlow(ctx, 0, lead, geo.h * 0.6, [255, 140, 90], 0.75 * k);
-      drawGlow(ctx, 0, lead, geo.h * 0.25, [255, 230, 200], 0.9 * k);
-      const g = ctx.createLinearGradient(0, lead, 0, -geo.h * 2.4);
-      g.addColorStop(0, 'rgba(255,170,120,' + 0.55 * k + ')');
-      g.addColorStop(0.4, 'rgba(255,90,140,' + 0.2 * k + ')');
-      g.addColorStop(1, 'rgba(255,60,120,0)');
+      const gw = Number.isFinite(geo.w) ? geo.w : Number.isFinite(geo.maxX - geo.minX) ? geo.maxX - geo.minX : geo.h * 0.4;
+      const R = Math.max(gw, Math.min(geo.h, gw * 1.6)) * 0.5;
+      const lead = Math.min(geo.h, gw * 1.6) * 0.5 + R * 0.12;
+      const flick = 0.85 + 0.15 * Math.sin(t * 37 + v.x * 0.01);
+      const col = k < 0.5 ? [255, 120 + k * 160, 50 + k * 80] : [255, 200 + (k - 0.5) * 100, 130 + (k - 0.5) * 240];
+      ctx.globalCompositeOperation = 'lighter';
+      // Ionised wake.
+      const len = R * (3 + 7 * k);
+      const g = ctx.createLinearGradient(0, lead, 0, -len);
+      g.addColorStop(0, 'rgba(' + col.map(Math.round).join(',') + ',' + 0.5 * k * flick + ')');
+      g.addColorStop(0.3, 'rgba(255,110,150,' + 0.22 * k + ')');
+      g.addColorStop(1, 'rgba(200,80,255,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.moveTo(-geo.h * 0.35, lead); ctx.quadraticCurveTo(-geo.h * 0.55, -geo.h, -geo.h * 0.2, -geo.h * 2.4);
-      ctx.lineTo(geo.h * 0.2, -geo.h * 2.4); ctx.quadraticCurveTo(geo.h * 0.55, -geo.h, geo.h * 0.35, lead); ctx.fill();
-      void spd;
+      ctx.moveTo(-R * 1.1, lead * 0.6);
+      ctx.quadraticCurveTo(-R * 1.5, -len * 0.3, -R * 0.25, -len);
+      ctx.lineTo(R * 0.25, -len);
+      ctx.quadraticCurveTo(R * 1.5, -len * 0.3, R * 1.1, lead * 0.6);
+      ctx.fill();
+      // Bow shock cap on the windward side.
+      ctx.fillStyle = 'rgba(' + col.map(Math.round).join(',') + ',' + 0.6 * k * flick + ')';
+      ctx.beginPath(); ctx.ellipse(0, lead * 0.92, R * (1.05 + 0.25 * k), R * (0.35 + 0.2 * k), 0, 0, Math.PI); ctx.fill();
+      drawGlow(ctx, 0, lead, R * (1.2 + k), col.map(Math.round), 0.7 * k);
+      if (k > 0.45) drawGlow(ctx, 0, lead, R * 0.6, [255, 250, 240], (k - 0.45) * 1.6);
     }
     ctx.globalCompositeOperation = 'source-over';
     // Hook cable.

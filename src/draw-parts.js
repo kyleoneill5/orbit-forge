@@ -188,6 +188,8 @@ const BELL_STYLES = {
   raptor: { base: [168, 158, 146], lip: [70, 64, 58], heat: [255, 150, 90] },
   raptorVac: { base: [120, 112, 104], lip: [56, 52, 48], heat: [255, 120, 60], glowBell: true },
   small: { base: [120, 108, 92], lip: [60, 52, 44], heat: [255, 140, 60] },
+  f1: { base: [44, 42, 40], lip: [26, 25, 24], heat: [255, 140, 60] },
+  j2: { base: [70, 68, 66], lip: [40, 38, 36], heat: [200, 170, 255] },
   solid: { base: [70, 70, 74], lip: [40, 40, 44], heat: [255, 160, 80] },
   ion: { base: [150, 154, 160], lip: [80, 84, 90], heat: [120, 170, 255] },
   nuclear: { base: [90, 92, 96], lip: [50, 50, 54], heat: [255, 170, 120], glowBell: true },
@@ -207,6 +209,15 @@ export function bellLayout(d, p) {
       const a = (k / 8) * TAU + 0.39;
       push(Math.cos(a) * 1.32, Math.sin(a), 0.92, h * 0.6, 'merlin', k % 3 === 0 ? 1 : 2);
     }
+  } else if (d.shape === 'f1five' || d.shape === 'j2five') {
+    // Four outboard engines on a cross (two seen edge-on at the sides, two front and back) and a fixed centre engine.
+    const f1 = d.shape === 'f1five';
+    const ew = f1 ? 3.7 : 2.0; const len = h * (f1 ? 0.78 : 0.8); const r = f1 ? 3.0 : 2.9;
+    const st = f1 ? 'f1' : 'j2';
+    push(-r, 0, ew, len, st, 0); push(r, 0, ew, len, st, 0);
+    push(-r * 0.12, -1, ew, len, st, 0); push(r * 0.12, 1, ew, len, st, 0);
+    push(0, 0.2, ew, len, st, 1);
+    out[4].fixed = true;
   } else if (d.shape === 'crown') {
     for (let k = 0; k < 3; k++) { const a = (k / 3) * TAU + 0.3; push(Math.cos(a) * 0.85, Math.sin(a), 1.3, h * 0.62, 'raptor', 0); }
     for (let k = 0; k < 10; k++) { const a = (k / 10) * TAU + 0.1; push(Math.cos(a) * 2.35, Math.sin(a), 1.3, h * 0.62, 'raptor', 1); }
@@ -340,6 +351,25 @@ export function drawEngine(ctx, d, p, info) {
       ctx.fillRect(-d.w / 2, top - skirtH, d.w, skirtH);
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(-d.w / 2, top - skirtH, d.w, skirtH * 0.12);
+      if (d.shape === 'f1five') {
+        // White thrust structure, black lower band, and the four conical engine fairings.
+        ctx.fillStyle = cylGrad(ctx, d.w, [232, 232, 228], 0.12);
+        ctx.fillRect(-d.w / 2, top - skirtH, d.w, skirtH);
+        rect(ctx, -d.w / 2, top - skirtH, d.w, skirtH * 0.35, 'rgba(18,18,20,0.92)');
+        for (const sx of [-1, 1]) {
+          ctx.beginPath();
+          const x0 = sx * (d.w / 2 - 0.2);
+          ctx.moveTo(x0 - sx * 0.0, top); ctx.lineTo(x0 + sx * 0.9, top - skirtH * 0.2);
+          ctx.lineTo(x0 + sx * 0.9, -h / 2 + h * 0.18); ctx.lineTo(x0 - sx * 1.4, -h / 2 + h * 0.18); ctx.closePath();
+          ctx.fillStyle = cylGrad(ctx, 2.3, [236, 236, 232], 0.2);
+          ctx.fill();
+          rect(ctx, Math.min(x0 + sx * 0.9, x0 - sx * 1.4), -h / 2 + h * 0.18, 2.3, 0.25, 'rgba(20,20,22,0.9)');
+        }
+      }
+      if (d.shape === 'j2five') {
+        ctx.fillStyle = cylGrad(ctx, d.w, [90, 92, 96], 0.1, true);
+        ctx.fillRect(-d.w * 0.42, top - skirtH, d.w * 0.84, skirtH);
+      }
       if (d.shape === 'nonet') {
         // Octaweb heat shield with the engine cut-outs.
         ctx.fillStyle = 'rgba(255,255,255,0.08)';
@@ -365,7 +395,7 @@ export function drawEngine(ctx, d, p, info) {
       b.len = 2;
       continue;
     }
-    drawBell(ctx, b, gim, b.lit ? firing : 0, info.t);
+    drawBell(ctx, b, b.fixed ? 0 : gim, b.lit ? firing : 0, info.t);
   }
   return bells;
 }
@@ -376,6 +406,7 @@ const PLUME = {
   kerolox: { core: [255, 250, 232], mid: [255, 196, 96], outer: [255, 118, 34], vac: [255, 170, 90], diam: [255, 250, 210] },
   methalox: { core: [240, 238, 255], mid: [255, 200, 140], outer: [255, 130, 70], vac: [150, 140, 255], diam: [255, 230, 255] },
   hydrolox: { core: [235, 245, 255], mid: [190, 210, 255], outer: [140, 160, 255], vac: [160, 180, 255], diam: [255, 200, 240] },
+  hypergolic: { core: [255, 236, 214], mid: [255, 168, 110], outer: [235, 110, 80], vac: [255, 190, 150], diam: [255, 230, 200] },
   solid: { core: [255, 252, 240], mid: [255, 220, 150], outer: [255, 150, 60], vac: [255, 200, 120], diam: [255, 255, 230] },
   hypergol: { core: [255, 230, 210], mid: [255, 160, 110], outer: [240, 100, 80], vac: [255, 150, 120], diam: [255, 220, 200] },
   ion: { core: [210, 235, 255], mid: [90, 150, 255], outer: [40, 80, 255], vac: [80, 140, 255], diam: [180, 220, 255] },
@@ -609,6 +640,118 @@ export function drawPart(ctx, p, d, info) {
         rect(ctx, -w / 2, -h / 2, w, h * 0.06, 'rgba(40,40,44,0.55)');
         lines(ctx, w, -h / 2, h / 2, Math.max(1, h / 4), 0.1);
       }
+      break;
+    }
+    case 'tank-saturn': {
+      // Saturn V livery: white, the black roll-pattern panels, black/white skirts, vertical lettering.
+      tankBody(ctx, d, info, WHITE, false);
+      const lv = d.livery;
+      const blk = 'rgba(16,16,18,0.96)';
+      if (lv === 'sic') {
+        // Forward skirt and intertank: alternating black and white quarters.
+        rect(ctx, -w / 2, h / 2 - 2.6, w / 2, 2.6, blk);
+        rect(ctx, 0, h / 2 - 2.6 - 3.2, w / 2, 3.2, blk);
+        rect(ctx, -w / 2, h * 0.08 - 2.2, w / 2, 2.2, blk);
+        // Lower roll-pattern stripe and the aft black band.
+        rect(ctx, -w / 2, -h / 2, w * 0.25, h * 0.42, blk);
+        rect(ctx, w * 0.25, -h / 2, w * 0.25, h * 0.42, blk);
+        ctx.save();
+        ctx.translate(-w * 0.04, -h * 0.02);
+        ctx.rotate(Math.PI / 2);
+        ctx.scale(1, -1);
+        ctx.fillStyle = 'rgba(18,18,20,0.92)';
+        ctx.font = '700 ' + (w * 0.1).toFixed(2) + 'px "Helvetica Neue", Arial, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('U N I T E D   S T A T E S', 0, 0);
+        ctx.restore();
+      } else if (lv === 'sii') {
+        rect(ctx, -w / 2, h / 2 - 1.2, w, 1.2, 'rgba(210,210,206,1)');
+        lines(ctx, w, -h / 2, h / 2, 3.5, 0.06);
+        ctx.save();
+        ctx.translate(-w * 0.18, h * 0.05);
+        ctx.rotate(Math.PI / 2);
+        ctx.scale(1, -1);
+        ctx.fillStyle = 'rgba(18,18,20,0.92)';
+        ctx.font = '700 ' + (w * 0.12).toFixed(2) + 'px "Helvetica Neue", Arial, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('U S A', 0, 0);
+        ctx.restore();
+      } else {
+        // S-IVB: white tank, black aft skirt panel on one side and the APS fairings at the base.
+        rect(ctx, -w / 2, -h / 2, w * 0.5, h * 0.32, blk);
+        rect(ctx, -w / 2 - 0.35, -h / 2 + 0.2, 0.35, 1.4, '#2a2a2d');
+        rect(ctx, w / 2, -h / 2 + 0.2, 0.35, 1.4, '#2a2a2d');
+        lines(ctx, w, -h / 2, h / 2, 3.2, 0.06);
+      }
+      ctx.fillStyle = shade(ctx, w, 0.5);
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      break;
+    }
+    case 'interstage-saturn': {
+      ctx.fillStyle = cylGrad(ctx, w, WHITE, 0.12);
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      lines(ctx, w, -h / 2, h / 2, 0.7, 0.05);
+      rect(ctx, -w / 2, -h / 2, w, 0.18, 'rgba(40,40,44,0.6)');
+      // Ullage motor fairings.
+      rect(ctx, -w / 2 - 0.3, -h * 0.2, 0.3, h * 0.5, '#d8d8d4');
+      rect(ctx, w / 2, -h * 0.2, 0.3, h * 0.5, '#d8d8d4');
+      break;
+    }
+    case 'cone-saturn': {
+      const wt = p.defId === 'sla' ? 3.9 : 6.6;
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -h / 2); ctx.lineTo(-wt / 2, h / 2); ctx.lineTo(wt / 2, h / 2); ctx.lineTo(w / 2, -h / 2); ctx.closePath();
+      ctx.fillStyle = cylGrad(ctx, w, p.defId === 'sla' ? [226, 226, 222] : WHITE, 0.15);
+      ctx.fill();
+      if (p.defId === 'sep-sii') {
+        // The S-II forward skirt band with its black quadrants.
+        ctx.save(); ctx.clip();
+        rect(ctx, -w / 2, -h / 2, w / 2, h * 0.45, 'rgba(16,16,18,0.95)');
+        ctx.restore();
+      } else {
+        ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 0.05;
+        for (let k = 1; k < 4; k++) { const y = -h / 2 + (h * k) / 4; const ww = w + (wt - w) * (k / 4); ctx.beginPath(); ctx.moveTo(-ww / 2, y); ctx.lineTo(ww / 2, y); ctx.stroke(); }
+      }
+      break;
+    }
+    case 'apollo-sm': {
+      tankBody(ctx, d, info, [196, 198, 200], false);
+      // Radiator panels and the RCS quads.
+      rect(ctx, -w / 2, -h * 0.25, w * 0.18, h * 0.6, 'rgba(235,236,238,0.9)');
+      rect(ctx, w * 0.32, -h * 0.25, w * 0.18, h * 0.6, 'rgba(235,236,238,0.9)');
+      rect(ctx, -w / 2 - 0.35, h * 0.2, 0.35, 0.9, '#5a5a5e');
+      rect(ctx, w / 2, h * 0.2, 0.35, 0.9, '#5a5a5e');
+      rect(ctx, -w / 2, h / 2 - 0.4, w, 0.4, 'rgba(60,60,64,0.7)');
+      break;
+    }
+    case 'apollo-cm': {
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -h / 2 + 0.25); ctx.lineTo(-w * 0.13, h / 2 - 0.1); ctx.quadraticCurveTo(0, h / 2 + 0.05, w * 0.13, h / 2 - 0.1); ctx.lineTo(w / 2, -h / 2 + 0.25); ctx.closePath();
+      ctx.fillStyle = cylGrad(ctx, w, [214, 216, 220], 0.28);
+      ctx.fill();
+      ctx.fillStyle = cylGrad(ctx, w, [92, 66, 44], 0.08);
+      ctx.beginPath(); ctx.ellipse(0, -h / 2 + 0.25, w / 2, 0.3, 0, 0, Math.PI); ctx.fill();
+      ctx.fillStyle = 'rgba(10,14,22,0.95)';
+      ctx.beginPath(); ctx.ellipse(-w * 0.16, h * 0.02, 0.18, 0.22, 0.4, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'les': {
+      // Boost protective cover, the lattice truss, the escape motor, canard section and the Q-ball nose.
+      const mH = h * 0.45; const tH = h * 0.32;
+      ctx.strokeStyle = '#3c3c40'; ctx.lineWidth = 0.09;
+      const yb = -h / 2; const yt = yb + tH;
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.9, yb); ctx.lineTo(-w * 0.35, yt); ctx.moveTo(w * 0.9, yb); ctx.lineTo(w * 0.35, yt);
+      ctx.moveTo(-w * 0.9, yb); ctx.lineTo(w * 0.35, yt); ctx.moveTo(w * 0.9, yb); ctx.lineTo(-w * 0.35, yt);
+      ctx.moveTo(-w * 0.62, yb + tH * 0.5); ctx.lineTo(w * 0.62, yb + tH * 0.5);
+      ctx.stroke();
+      ctx.fillStyle = cylGrad(ctx, w * 0.7, [236, 236, 232], 0.18);
+      ctx.fillRect(-w * 0.35, yt, w * 0.7, mH);
+      rect(ctx, -w * 0.35, yt, w * 0.7, 0.25, 'rgba(30,30,32,0.8)');
+      ogivePath(ctx, w * 0.7, yt + mH, h / 2, 0.25);
+      ctx.fillStyle = cylGrad(ctx, w * 0.7, [236, 236, 232], 0.18);
+      ctx.fill();
+      rect(ctx, -w * 0.06, h / 2 - 0.5, w * 0.12, 0.5, '#2c2c30');
       break;
     }
     case 'cone': {
@@ -851,24 +994,71 @@ export function drawPart(ctx, p, d, info) {
     }
     case 'chute': {
       if (info.chute) {
-        const span = w * (info.chute >= 2 ? 9 : 4);
-        const top = h / 2 + span * 1.1;
-        ctx.strokeStyle = 'rgba(230,230,230,0.6)';
-        ctx.lineWidth = 0.05;
-        ctx.beginPath();
-        for (const f of [-1, -0.5, 0, 0.5, 1]) { ctx.moveTo(0, h / 2); ctx.lineTo(f * span / 2, top - span * 0.25); }
-        ctx.stroke();
-        const g = ctx.createLinearGradient(-span / 2, 0, span / 2, 0);
-        g.addColorStop(0, '#9c3b22'); g.addColorStop(0.35, '#f0f0ea'); g.addColorStop(0.65, '#e07a3a'); g.addColorStop(1, '#7a2c18');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(-span / 2, top - span * 0.25);
-        ctx.quadraticCurveTo(0, top + span * 0.35, span / 2, top - span * 0.25);
-        ctx.quadraticCurveTo(0, top - span * 0.1, -span / 2, top - span * 0.25);
-        ctx.fill();
+        const n = info.chuteCount || 1;
+        const main = info.chute >= 2;
+        const infl = info.infl ?? 1;
+        const lean = info.chuteLean || 0;
+        ctx.save();
+        ctx.translate(0, h / 2);
+        ctx.rotate(-lean);
+        if (info.ripped) {
+          // Shredded canopy streaming on its risers.
+          ctx.strokeStyle = 'rgba(230,220,210,0.7)'; ctx.lineWidth = 0.06;
+          for (let i = 0; i < n * 2; i++) {
+            const a = (i / (n * 2) - 0.5) * 0.5;
+            ctx.beginPath(); ctx.moveTo(0, 0);
+            ctx.quadraticCurveTo(Math.sin(a) * w * 3 + Math.sin((info.t || 0) * 9 + i) * w * 0.6, w * 4, Math.sin(a) * w * 2, w * (7 + (i % 3)));
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else {
+          const one = w * (main ? 9 : 3.2) * (0.25 + 0.75 * infl);
+          const spread = n > 1 ? one * 0.85 : 0;
+          const lines = w * (main ? 11 : 6);
+          for (let i = 0; i < n; i++) {
+            const off = n > 1 ? (i - (n - 1) / 2) * spread : 0;
+            const top = lines + one * 0.2;
+            ctx.strokeStyle = 'rgba(230,230,230,0.55)'; ctx.lineWidth = 0.05;
+            ctx.beginPath();
+            for (const f of [-0.5, -0.2, 0.2, 0.5]) { ctx.moveTo(0, 0); ctx.lineTo(off + f * one, top - one * 0.25); }
+            ctx.stroke();
+            const g = ctx.createLinearGradient(off - one / 2, 0, off + one / 2, 0);
+            if (info.chuteKind === 'drogue' || info.chuteKind === 'main') {
+              // Dragon canopies: white with orange gores.
+              g.addColorStop(0, '#d9d6cf'); g.addColorStop(0.25, '#f7f5ef'); g.addColorStop(0.45, '#e8752e'); g.addColorStop(0.55, '#f7f5ef'); g.addColorStop(0.8, '#e8752e'); g.addColorStop(1, '#b9b4aa');
+            } else { g.addColorStop(0, '#9c3b22'); g.addColorStop(0.35, '#f0f0ea'); g.addColorStop(0.65, '#e07a3a'); g.addColorStop(1, '#7a2c18'); }
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.moveTo(off - one / 2, top - one * 0.25);
+            ctx.quadraticCurveTo(off, top + one * (0.25 + 0.15 * infl), off + one / 2, top - one * 0.25);
+            ctx.quadraticCurveTo(off, top - one * 0.08, off - one / 2, top - one * 0.25);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
       }
       ctx.fillStyle = cylGrad(ctx, w, [200, 200, 196], 0.12);
       ctx.beginPath(); ctx.ellipse(0, -h / 2, w / 2, h, 0, 0, Math.PI); ctx.fill();
+      break;
+    }
+    case 'dragon-nose': {
+      // Hinged nose cone: closed it caps the docking port; open it swings forward on its hinge.
+      ctx.save();
+      if (info.open) { ctx.translate(w * 0.45, -h / 2); ctx.rotate(-1.9); ctx.translate(-w * 0.45, h / 2); }
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -h / 2);
+      ctx.quadraticCurveTo(-w * 0.45, h * 0.35, 0, h / 2);
+      ctx.quadraticCurveTo(w * 0.45, h * 0.35, w / 2, -h / 2);
+      ctx.closePath();
+      ctx.fillStyle = cylGrad(ctx, w, WHITE, 0.16);
+      ctx.fill();
+      rect(ctx, -w / 2, -h / 2, w, h * 0.08, 'rgba(40,40,44,0.7)');
+      ctx.restore();
+      if (info.open) {
+        // Docking adapter ring exposed.
+        rect(ctx, -w * 0.3, -h / 2, w * 0.6, h * 0.25, '#8a8d93');
+        rect(ctx, -w * 0.22, -h / 2 + h * 0.25, w * 0.44, h * 0.06, '#c8ccd2');
+      }
       break;
     }
     case 'dock': {

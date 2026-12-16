@@ -34,10 +34,13 @@ export function buildHopper() {
 export function buildAether(crew = false) {
   const k = stackBuilder(crew ? 'Falcon 9 Crew' : 'Falcon 9');
   if (crew) {
-    const pod = k.setRoot('pod-drake');
-    k.onto(pod, 'chute-h', 'top');
-    const trunk = k.below('trunk');
-    k.onto(trunk, 'dock-s', 'top');
+    k.setRoot('dragon-nose');
+    const pod = k.below('pod-drake');
+    k.onto(pod, 'dragon-drogues', 'left');
+    k.onto(pod, 'dragon-mains', 'right');
+    k.below('trunk-sep');
+    k.below('trunk');
+    k.below('dragon-sep');
   } else {
     k.setRoot('fairing');
     const satParent = k.below('tank-upper');
@@ -140,6 +143,42 @@ export function buildNova() {
   return build;
 }
 
+export function buildSaturnV() {
+  const k = stackBuilder('Saturn V');
+  k.setRoot('les');
+  const cm = k.below('apollo-cm');
+  const sm = k.below('apollo-sm');
+  k.below('engine-sps');
+  k.below('sep-csm');
+  k.below('sla');
+  k.below('iu');
+  k.below('tank-sivb');
+  const j2 = k.below('engine-j2');
+  const s2s = k.below('sep-sii');
+  k.below('tank-sii');
+  const j25 = k.below('engine-j2-5');
+  const ist = k.below('interstage-sii');
+  const sep1 = k.below('sep-sic');
+  const sic = k.below('tank-sic');
+  k.below('engine-f1-5');
+  k.pair(sic, 'fin-l', 0, 'right2', 'left2');
+  const build = finish(k, 'saturn', 'meridian');
+  // Real sequence: S-IC separation and S-II ignition together; the aft interstage and the escape tower
+  // go with that stage (each on its own timer); then S-II separation with S-IVB ignition; then the CSM.
+  const st = (id) => build.parts.find((p) => p.defId === id);
+  const s1 = st('sep-sic').stage;
+  st('interstage-sii').stage = s1;
+  st('engine-j2-5').stage = s1;
+  st('les').stage = s1;
+  const s2 = s1 + 1;
+  st('sep-sii').stage = s2;
+  st('engine-j2').stage = s2;
+  st('sep-csm').stage = s2 + 1;
+  st('engine-sps').stage = s2 + 1;
+  build.badge = 'Three stages, eleven engines, 111 m';
+  return build;
+}
+
 export function buildLeviathan() {
   const k = stackBuilder('Leviathan');
   const spine = k.setRoot('leviathan-core');
@@ -208,6 +247,7 @@ export const BLUEPRINTS = [
   { id: 'aether-crew', name: 'Falcon 9 Crew', category: 'Fleet', build: () => buildAether(true), unlock: 'm-pad' },
   { id: 'heavy', name: 'Falcon Heavy', category: 'Fleet', build: buildAetherHeavy, unlock: 'm-heavy' },
   { id: 'colossus', name: 'Starship & Super Heavy', category: 'Fleet', build: buildColossus, unlock: 'm-heavy' },
+  { id: 'saturn', name: 'Saturn V', category: 'Fleet', build: buildSaturnV, unlock: 'm-heavy' },
   { id: 'depot', name: 'Harbor Depot', category: 'Fleet', build: buildDepot, unlock: 'm-dock' },
   { id: 'lander', name: 'Ash Lander', category: 'Fleet', build: buildLander, unlock: 'm-moon' },
   { id: 'nova', name: 'Nova Lance', category: 'Secret', build: buildNova, secret: 'nova' },

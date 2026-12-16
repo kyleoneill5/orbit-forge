@@ -3,7 +3,7 @@ import { analyze, openStackNodes, attachWithSymmetry, cloneBuild, removePart, ro
 import { PARTS, partUnlocked, CATEGORIES, getPart } from './parts.js';
 import { createSim, launch, step, vehicleReadout, predictPath, orbitInfo, switchVessel, clearance } from './sim.js';
 import { sampleHeight } from './terrain.js';
-import { guideRecovery, recoveryTarget, guideAuto, armRecovery, updateRecoveries } from './recovery.js';
+import { guideRecovery, recoveryTarget, guideAuto, armRecovery, updateRecoveries, guideAbort, guideReturn } from './recovery.js';
 import { fmtMass, fmtDv, fmtDist, fmtSpeed } from './format.js';
 import { loadSave, writeSave, applyOwner, SECRET_IDS, secretOpen } from './save.js';
 import { MISSIONS, missionAvailable, evaluateFlight } from './missions.js';
@@ -604,7 +604,10 @@ function updateHud(force) {
   }
   tele.innerHTML = cell(fmtDist(Math.max(0, shownAlt)), 'Altitude') + cell(fmtSpeed(r.speed), r.alt > 70000 ? 'Speed · scaled' : 'Speed')
     + cell((r.vrad >= 0 ? '+' : '') + Math.round(r.vrad) + ' m/s', 'Vertical') + cell(ap, 'Apoapsis', 'ap') + cell(pe, 'Periapsis', 'pe')
-    + cell(Math.round((sim.input.throttle || 0) * 100) + '%', 'Throttle') + cell(fuelPct + '%', 'Fuel');
+    + cell(Math.round((sim.input.throttle || 0) * 100) + '%', 'Throttle') + cell(fuelPct + '%', 'Fuel')
+    + (av ? cell((av.gLoad || 0).toFixed(1) + ' g', 'G-load', (av.gLoad || 0) > 6 ? 'warn' : 'g') : '')
+    + (av && av.shieldFrac != null && (av.heatLoad || 0) > 0 ? cell(Math.round(av.shieldFrac * 100) + '%', 'Shield', av.shieldFrac < 0.2 ? 'warn' : 'shield') : '')
+    + (av && (av.heatFrac || 0) > 0.05 ? cell(Math.round(av.heatFrac * 100) + '%', 'Heat', av.heatFrac > 0.75 ? 'warn' : 'heat') : '');
   const pct = Math.round((sim.input.throttle || 0) * 100);
   const sl = document.querySelector('.throttle');
   if (sl) {
@@ -634,12 +637,20 @@ function updateHud(force) {
     wants.push(['release', 'Release', () => cmd('release')]);
   }
   if (v && v.chute != null && v.parts.some((p) => !p.gone && getPart(p.defId).chute)) wants.push(['chute', 'Chutes', () => cmd('chute')]);
+  if (v && !v.abort && v.parts.some((p) => !p.gone && getPart(p.defId).superDraco) && v.parts.some((p) => !p.gone && !p.fired && p.defId === 'dragon-sep')) {
+    wants.push(['abort', 'Abort', () => { state.auto = false; state.returning = false; cmd('abort'); }]);
+  }
+  const noseP = v && v.parts.find((p) => !p.gone && getPart(p.defId).nose);
+  if (noseP) wants.push(['nose', noseP.open ? 'Close nose' : 'Open nose', () => cmd('nose')]);
+  const freeCap = v && v.parts.some((p) => !p.gone && getPart(p.defId).superDraco) && !v.parts.some((p) => !p.gone && !p.fired && p.defId === 'dragon-sep');
+  if (freeCap && v.parts.some((p) => !p.gone && !p.fired && p.defId === 'trunk-sep')) wants.push(['trunk', 'Drop trunk', () => cmd('trunk')]);
+  if (freeCap && !v.landed && !v.abort && (r.alt > 60000 || state.returning)) wants.push(['return', state.returning ? 'Returning…' : 'Return home', () => { state.returning = !state.returning; state.auto = false; state.recover = false; if (v.ret && !state.returning) v.ret = null; }]);
   wants.push(['rcs', 'RCS ' + (sim.input.rcs ? 'on' : 'off'), () => cmd('rcs')]);
-  const sig = wants.map((w) => w[0] + w[1]).join('|') + (state.recover ? 'R' : '');
+  const sig = wants.map((w) => w[0] + w[1]).join('|') + (state.recover ? 'R' : '') + (state.returning ? 'T' : '');
   if (extra && (force || extra.dataset.sig !== sig)) {
     extra.dataset.sig = sig;
     extra.innerHTML = '';
-    for (const [id, label, fn] of wants) extra.append(btn(label, id, () => { fn(); updateHud(true); }, 'pill' + (id === 'land' && state.recover ? ' on' : '')));
+    for (const [id, label, fn] of wants) extra.append(btn(label, id, () => { fn(); updateHud(true); }, 'pill' + ((id === 'land' && state.recover) || (id === 'return' && state.returning) ? ' on' : '') + (id === 'abort' ? ' danger' : '')));
   }
   // Notes and hints.
   const n = sim.notes[sim.notes.length - 1];
@@ -820,7 +831,14 @@ function frame(now) {
       applyKeys(dt);
       const v = sim.vessels[sim.active];
       const n0 = sim.vessels.length;
-      if (state.auto) {
+      if (v && v.abort && v.abort.phase !== 'down' && !v.exploded) {
+        // Launch escape flies itself: burn, coast, trunk, shield first, drogues, mains.
+        state.auto = false; state.recover = false; state.returning = false;
+        guideAbort(sim);
+      } else if (state.returning && v) {
+        const res = guideReturn(sim);
+        if (res.done) { state.returning = false; sim.input.point = null; }
+      } else if (state.auto) {
         const res = guideAuto(sim);
         if (res.done) { setAuto(false); sim.input.sas = 'prograde'; toast('Orbit reached. Autopilot off.'); }
       } else if (state.recover && v) {

@@ -68,11 +68,11 @@ function paint(ctx, p, x, y, w, h) {
     ctx.strokeRect(X + 2, Y + 2, W - 4, H - 4);
     ctx.fillStyle = 'rgba(80,40,20,0.35)';
     for (let i = 0; i < 4; i++) ctx.fillRect(X + 4, Y + H * (0.2 + i * 0.18), W - 8, 1);
-  } else if (shape === 'engine' || shape === 'nonet' || shape === 'triad' || shape === 'crown' || shape === 'shipeng') {
+  } else if (shape === 'engine' || shape === 'nonet' || shape === 'triad' || shape === 'crown' || shape === 'shipeng' || shape === 'f1five' || shape === 'j2five') {
     ctx.fillStyle = '#2a3038';
     roundRect(ctx, X, Y, W, H * 0.45, 4);
     ctx.fill();
-    const count = shape === 'crown' ? 33 : shape === 'nonet' ? 9 : shape === 'shipeng' ? 6 : shape === 'triad' ? 3 : 1;
+    const count = shape === 'crown' ? 33 : shape === 'nonet' ? 9 : shape === 'shipeng' ? 6 : (shape === 'f1five' || shape === 'j2five') ? 5 : shape === 'triad' ? 3 : 1;
     bells(ctx, X, Y + H * 0.28, W, H * 0.7, count, p.plume === 'methalox' ? '#c5d0dc' : '#e8eef5');
   } else if (shape === 'solid') {
     shadeBody(ctx, X, Y, W, H, '#c4553a', '#7a2e22');
