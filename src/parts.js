@@ -124,9 +124,11 @@ add({
 });
 add({
   id: 'pod-drake', name: 'Crew Dragon', category: 'Command', shape: 'capsule',
-  blurb: 'A gumdrop crew ship with a service trunk node. Built to dock.',
-  w: 3.7, h: 4.2, dry: 4200, command: 4, torque: 70000, battery: 260, shield: 0.85,
-  nodes: [node('bottom', 0, -2.1, 'down', 'stack'), node('top', 0, 2.1, 'up', 'stack')],
+  blurb: 'Four seats, a PICA-X heat shield, 16 Draco thrusters and 8 SuperDraco abort engines.',
+  w: 3.7, h: 4.2, dry: 9500, command: 4, torque: 70000, battery: 260, shield: 0.85, rcs: 16,
+  liftLD: 0.28, superDraco: { thrust: 8 * 71000, time: 6 }, draco: 16 * 400,
+  nodes: [node('bottom', 0, -2.1, 'down', 'stack'), node('top', 0, 2.1, 'up', 'stack'),
+    node('left', -1.2, 1.2, 'left', 'radial'), node('right', 1.2, 1.2, 'right', 'radial')],
   unlock: 'm-pad',
 });
 add({
@@ -196,7 +198,7 @@ tank({
 tank({
   id: 'tank-ship', name: 'Starship Hull', shape: 'tank-ship',
   blurb: 'The steel upper ship. Header volume included. 1,600 t methalox.',
-  w: 9, h: 38, dry: 76000, fuel: 1600000, fuelType: 'methalox', unlock: 'm-heavy', belly: 1,
+  w: 9, h: 38, dry: 76000, fuel: 1600000, fuelType: 'methalox', unlock: 'm-heavy', belly: 1, maxG: 8, // thin steel: buckles under a long high-g pulse
 });
 tank({ id: 'tank-header', name: 'Header Tank', blurb: 'A small reserved sip for the landing flip.', w: 2.2, h: 1.6, dry: 180, fuel: 4000, fuelType: 'methalox', unlock: 'm-dock', shape: 'tank-silver' });
 tank({ id: 'tank-hydro-s', name: 'Dew Bottle', blurb: 'A cold hydrogen sphere.', w: 2.2, h: 2.2, dry: 220, fuel: 600, fuelType: 'hydrolox', unlock: 'm-moon', shape: 'sphere' });
@@ -473,7 +475,7 @@ add({
 add({
   id: 'flap', name: 'Steel Flap', category: 'Aero', shape: 'flap',
   blurb: 'Holds a belly-down fall, then lets you flip.',
-  w: 3.6, h: 2.2, dry: 1400, flap: 1, wing: 0.3,
+  w: 3.6, h: 2.2, dry: 1400, flap: 1, wing: 0.3, belly: 0.5,
   nodes: sideNode(3.6, 2.2), unlock: 'm-high',
 });
 add({
@@ -668,6 +670,144 @@ add({
   blurb: 'A little fusion fuel goes a long way.',
   w: 2, h: 2, dry: 400, fuel: 800, fuelType: 'fusion',
   nodes: stack(2, 2, false), secret: 'phantom', unlock: 'secret',
+});
+
+// —— Crew Dragon ——
+add({
+  id: 'dragon-nose', name: 'Dragon Nose Cone', category: 'Aero', shape: 'dragon-nose',
+  blurb: 'Hinged cover over the docking port and the forward Dracos. Opens in orbit, closes for entry.',
+  w: 2.4, h: 1.1, dry: 150, nose: 1, nodes: [node('bottom', 0, -0.55, 'down', 'stack')], unlock: 'm-pad',
+});
+add({
+  id: 'dragon-drogues', name: 'Dragon Drogues', category: 'Aero', shape: 'chute',
+  blurb: 'Two drogue chutes. Rated to about 250 m/s; open them faster and they tear.',
+  w: 0.7, h: 0.4, dry: 60, chute: 0.35, chuteKind: 'drogue', chuteCount: 2, ripSpeed: 250,
+  nodes: [node('inner', 0, -0.2, 'down', 'radial')], unlock: 'm-pad',
+});
+add({
+  id: 'dragon-mains', name: 'Dragon Mains', category: 'Aero', shape: 'chute',
+  blurb: 'Four main chutes. Rated to about 110 m/s; they rip above that.',
+  w: 0.9, h: 0.5, dry: 260, chute: 8.5, chuteKind: 'main', chuteCount: 4, ripSpeed: 110,
+  nodes: [node('inner', 0, -0.25, 'down', 'radial')], unlock: 'm-pad',
+});
+add({
+  id: 'trunk-sep', name: 'Trunk Separation', category: 'Structure', shape: 'decoupler',
+  blurb: 'Lets the capsule leave its trunk before entry.', w: 3.7, h: 0.25, dry: 80, decoupler: 1, entrySep: 'Trunk',
+  nodes: stack(3.7, 0.25, false), unlock: 'm-pad',
+});
+add({
+  id: 'dragon-sep', name: 'Dragon Separation', category: 'Structure', shape: 'decoupler',
+  blurb: 'Releases Dragon from the second stage.', w: 3.7, h: 0.35, dry: 120, decoupler: 1,
+  nodes: stack(3.7, 0.35, false), unlock: 'm-pad',
+});
+
+// —— Saturn V (Apollo) ——
+tank({
+  id: 'tank-sic', name: 'S-IC First Stage', shape: 'tank-saturn', livery: 'sic',
+  blurb: 'Boeing-built first stage. 10.1 m wide, about 2,160 t of RP-1 and liquid oxygen.',
+  w: 10.1, h: 36, dry: 120000, fuel: 2160000, fuelType: 'kerolox', unlock: 'm-heavy',
+});
+eng({
+  id: 'engine-f1-5', name: 'F-1 Cluster (5)', blurb: 'Five F-1s: 33.9 MN at liftoff. Four outboard gimbal, the centre is fixed and shuts down early.',
+  w: 10.1, h: 6, dry: 42000, thrustSL: 5 * 6770000, thrustVac: 5 * 7770000, ispSL: 263, ispVac: 304,
+  fuelType: 'kerolox', funMin: 0, realMin: 1, gimbal: 6, bells: 5, presets: [5, 4], ceco: 0.3,
+  plume: 'kerolox', shape: 'f1five', unlock: 'm-heavy',
+  nodes: [node('top', 0, 3, 'up', 'stack')],
+});
+add({
+  id: 'sep-sic', name: 'S-IC/S-II Separation Plane', category: 'Structure', shape: 'decoupler',
+  blurb: 'First-plane separation. Retro-rockets push the spent S-IC back.',
+  w: 10.1, h: 0.5, dry: 900, decoupler: 1, retro: 8, nodes: stack(10.1, 0.5, false), unlock: 'm-heavy',
+});
+add({
+  id: 'interstage-sii', name: 'S-II Aft Interstage', category: 'Structure', shape: 'interstage-saturn',
+  blurb: 'The skirt around the J-2s. Drops 30 s after S-II ignition (second-plane separation).',
+  w: 10.1, h: 5.6, dry: 4800, decoupler: 1, delayFire: 30, nodes: stack(10.1, 5.6, false), unlock: 'm-heavy',
+});
+eng({
+  id: 'engine-j2-5', name: 'J-2 Cluster (5)', blurb: 'Five J-2s on the S-II. 5.2 MN in vacuum, Isp 421 s. Centre engine cuts off early.',
+  w: 10.1, h: 4.2, dry: 8000, thrustSL: 5 * 486000, thrustVac: 5 * 1033000, ispSL: 200, ispVac: 421,
+  fuelType: 'hydrolox', funMin: 0, realMin: 1, gimbal: 6, bells: 5, presets: [5, 4], ceco: 0.3, ullage: 1,
+  plume: 'hydrolox', shape: 'j2five', unlock: 'm-heavy',
+  nodes: [node('top', 0, 2.1, 'up', 'stack'), node('bottom', 0, -2.1, 'down', 'stack')],
+});
+tank({
+  id: 'tank-sii', name: 'S-II Second Stage', shape: 'tank-saturn', livery: 'sii',
+  blurb: 'North American second stage. About 444 t of liquid hydrogen and oxygen.',
+  w: 10.1, h: 21, dry: 32000, fuel: 444000, fuelType: 'hydrolox', unlock: 'm-heavy',
+});
+add({
+  id: 'sep-sii', name: 'S-II/S-IVB Separation', category: 'Structure', shape: 'cone-saturn',
+  blurb: 'Tapers 10.1 m to 6.6 m. Stays on the S-II when the S-IVB leaves.',
+  w: 10.1, h: 3.4, dry: 3600, decoupler: 1, retro: 4,
+  nodes: [node('top', 0, 1.7, 'up', 'stack'), node('bottom', 0, -1.7, 'down', 'stack')], unlock: 'm-heavy',
+});
+eng({
+  id: 'engine-j2', name: 'J-2', blurb: 'One restartable J-2. Burn to orbit, then relight for the second burn. 1,033 kN, Isp 421 s.',
+  w: 2.0, h: 3.4, dry: 1600, thrustSL: 486000, thrustVac: 1033000, ispSL: 200, ispVac: 421,
+  fuelType: 'hydrolox', funMin: 0, realMin: 0.6, gimbal: 7, ullage: 1, plume: 'hydrolox', unlock: 'm-heavy',
+  nodes: [node('top', 0, 1.7, 'up', 'stack'), node('bottom', 0, -1.7, 'down', 'stack')],
+});
+tank({
+  id: 'tank-sivb', name: 'S-IVB Third Stage', shape: 'tank-saturn', livery: 'sivb',
+  blurb: 'Douglas third stage. About 109 t of hydrogen and oxygen for orbit and the second burn.',
+  w: 6.6, h: 15, dry: 11000, fuel: 109000, fuelType: 'hydrolox', unlock: 'm-heavy',
+});
+add({
+  id: 'iu', name: 'Instrument Unit', category: 'Command', shape: 'ring',
+  blurb: 'The ring of guidance computers that flies the Saturn V.',
+  w: 6.6, h: 0.9, dry: 2000, command: 1, torque: 400000, battery: 200, nodes: stack(6.6, 0.9, false), unlock: 'm-heavy',
+});
+add({
+  id: 'sla', name: 'Spacecraft-LM Adapter', category: 'Structure', shape: 'cone-saturn',
+  blurb: 'Tapers 6.6 m to 3.9 m. The lunar module rides inside.',
+  w: 6.6, h: 8.5, dry: 17000, nodes: [node('top', 0, 4.25, 'up', 'stack'), node('bottom', 0, -4.25, 'down', 'stack')], unlock: 'm-heavy',
+});
+add({
+  id: 'sep-csm', name: 'CSM Separation Ring', category: 'Structure', shape: 'decoupler',
+  blurb: 'Lets the Apollo CSM fly free.', w: 3.9, h: 0.3, dry: 100, decoupler: 1,
+  nodes: stack(3.9, 0.3, false), unlock: 'm-heavy',
+});
+eng({
+  id: 'engine-sps', name: 'SPS Engine', blurb: 'The service module engine. 91 kN, Isp 314 s. Used for the deorbit burn.',
+  w: 2.4, h: 3.6, dry: 300, thrustSL: 40000, thrustVac: 91000, ispSL: 200, ispVac: 314,
+  fuelType: 'kerolox', funMin: 0, realMin: 1, gimbal: 6, plume: 'hypergol', unlock: 'm-heavy',
+  nodes: [node('top', 0, 1.8, 'up', 'stack'), node('bottom', 0, -1.8, 'down', 'stack')],
+});
+tank({
+  id: 'apollo-sm', name: 'Apollo Service Module', shape: 'apollo-sm',
+  blurb: 'Propellant, fuel cells and radiators for the CSM.',
+  w: 3.9, h: 7.5, dry: 6100, fuel: 18400, fuelType: 'kerolox', unlock: 'm-heavy',
+});
+add({
+  id: 'apollo-cm', name: 'Apollo Command Module', category: 'Command', shape: 'apollo-cm',
+  blurb: 'Three seats behind an ablative heat shield. Comes home under three main chutes.',
+  w: 3.9, h: 3.2, dry: 5560, command: 3, torque: 30000, battery: 400, shield: 1, chuteSet: 'apollo', rcs: 12, liftLD: 0.3,
+  nodes: [node('bottom', 0, -1.6, 'down', 'stack'), node('top', 0, 1.6, 'up', 'stack'),
+    node('left', -1.1, 0.9, 'left', 'radial'), node('right', 1.1, 0.9, 'right', 'radial')], unlock: 'm-heavy',
+});
+add({
+  id: 'sep-cmsm', name: 'CM/SM Separation', category: 'Structure', shape: 'decoupler',
+  blurb: 'Drops the service module just before entry.', w: 3.9, h: 0.2, dry: 60, decoupler: 1, entrySep: 'Service module',
+  nodes: stack(3.9, 0.2, false), unlock: 'm-heavy',
+});
+add({
+  id: 'apollo-drogues', name: 'Apollo Drogues', category: 'Aero', shape: 'chute',
+  blurb: 'Two 5 m drogues. Rated to about 230 m/s.',
+  w: 0.6, h: 0.35, dry: 40, chute: 0.3, chuteKind: 'drogue', chuteCount: 2, ripSpeed: 230,
+  nodes: [node('inner', 0, -0.18, 'down', 'radial')], unlock: 'm-heavy',
+});
+add({
+  id: 'apollo-mains', name: 'Apollo Mains', category: 'Aero', shape: 'chute',
+  blurb: 'Three 25 m ringsail mains. Rated to about 100 m/s.',
+  w: 0.8, h: 0.45, dry: 220, chute: 4.6, chuteKind: 'main', chuteCount: 3, ripSpeed: 100,
+  nodes: [node('inner', 0, -0.22, 'down', 'radial')], unlock: 'm-heavy',
+});
+add({
+  id: 'les', name: 'Launch Escape System', category: 'Aero', shape: 'les',
+  blurb: 'Escape tower and boost cover. Jettisoned after S-II ignition.',
+  w: 1.4, h: 10, dry: 4200, fairing: 1, delayFire: 6,
+  nodes: [node('bottom', 0, -5, 'down', 'stack')], unlock: 'm-heavy',
 });
 
 export const PARTS = LIST;

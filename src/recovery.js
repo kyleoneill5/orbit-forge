@@ -124,6 +124,9 @@ export function guideRecovery(sim, tgt, v = sim.vessels[sim.active], input = sim
   else if (tgt.deck != null) surface = Math.max(tgt.deck, Math.max(0, sampleHeight(body.terrain, tgt.angle)));
   else surface = Math.max(0, sampleHeight(body.terrain, rho));
   const h = alt - surface - (tgt.kind === 'tower' ? 0 : bottom);
+  // Booster returns run a bit faster than the clock until the landing burn.
+  const BK = RETURN_PACE.boostK;
+  v.retK = v._lb || h < 3000 ? 1 : h < 6000 ? 1 + (BK - 1) * (h - 3000) / 3000 : BK;
   const T = Math.max(1, maxThrust(v, atm.frac));
   const aT = T / G.m;
   const aMax = aT - g;
@@ -353,6 +356,12 @@ export function guideAuto(sim, opt = {}) {
   const aT = maxThrust(v, atm.frac) / Math.max(1, G.m);
   const prograde = Math.atan2(v.vy, v.vx);
   // Phase A: climb and turn until the apoapsis reaches the target.
+  // Saturn V: the S-IC never throttles. Once the trajectory is lofted enough it is dropped and the S-II
+  // lights straight away and flies the rest of the climb.
+  if (v.profile === 'saturn' && !v._apCoast && apoAlt >= targetAlt * 0.5 && lf && !busy && v.parts.some((p) => !p.gone && p.defId === 'tank-sic')) {
+    sim.commands.push('stage');
+    return { staged: true, info };
+  }
   if (!(apoAlt >= targetAlt) && !v._apCoast) {
     let pitch;
     if (alt < 300) pitch = Math.PI / 2;
@@ -448,4 +457,196 @@ export function updateRecoveries(sim) {
     }
     if (v.recTgt) guideRecovery(sim, v.recTgt, v, v.autoInput);
   }
+}
+
+
+// ——————————————————— Capsule abort and return from orbit ———————————————————
+
+function capsuleState(sim, v) {
+  const body = sim.system[v.soi];
+  const r = Math.hypot(v.x, v.y);
+  const alt = r - body.radius;
+  const vr = (v.vx * v.x + v.vy * v.y) / r;
+  const spd = Math.hypot(v.vx, v.vy);
+  return { body, r, alt, vr, spd, rho: Math.atan2(v.y, v.x), retro: Math.atan2(v.vy, v.vx) + Math.PI };
+}
+
+function chuteSchedule(sim, v, s) {
+  const has = (k) => v.parts.some((p) => !p.gone && getPart(p.defId).chute && (getPart(p.defId).chuteKind || (p.defId === 'drogue' ? 'drogue' : 'main')) === k);
+  const drogues = has('drogue');
+  if (!drogues && !has('main')) return;
+  if (!v.chute && s.vr < 0 && s.alt < 6500 && s.spd < 235 && (drogues || s.spd < 100)) sim.commands.push('chute');
+  else if (v.chute === 1 && drogues && s.vr < 0 && s.alt < 2200 && s.spd < 100) sim.commands.push('chute');
+}
+
+/** After a launch abort: burn, coast, drop the trunk, turn shield-first, drogues, mains, touchdown. */
+export function guideAbort(sim) {
+  const v = sim.vessels[sim.active];
+  if (!v || !v.abort || v.exploded) return { done: true };
+  const s = capsuleState(sim, v);
+  const input = sim.input;
+  input.throttle = 0;
+  input.sas = 'off';
+  input.rcs = true;
+  if (v.abort.t < v.abort.burn) {
+    // Climb away, canted a little downrange so the capsule clears the pad and the vehicle.
+    if (v.abort.aim == null) v.abort.aim = s.alt < 2000 ? s.rho - 0.12 : Math.atan2(v.vy, v.vx);
+    input.point = v.abort.aim;
+    v.abort.phase = 'burn';
+    return { done: false, phase: 'burn' };
+  }
+  if (v.abort.phase === 'burn') v.abort.phase = 'coast';
+  if (v.abort.phase === 'coast') {
+    input.point = Math.atan2(v.vy, v.vx);
+    if (s.vr < 0) { v.abort.phase = 'descent'; sim.commands.push('trunk'); }
+    return { done: false, phase: 'coast' };
+  }
+  input.point = s.retro;
+  chuteSchedule(sim, v, s);
+  if (v.landed) { v.abort.phase = 'down'; return { done: true, phase: 'down' }; }
+  return { done: false, phase: 'descent' };
+}
+
+/**
+ * Return from orbit: retro burn (main engine if any, else the Draco thrusters) down to the entry
+ * perigee, close the nose, drop the trunk above the air, fly shield-first and bring out the chutes.
+ */
+// Return pacing: returns are flown faster than the game clock (and belly-landing ships from a
+// steeper deorbit) so that deorbit burn to touchdown takes about 2-3 minutes of game time.
+export const RETURN_PACE = { shipPeri: -200000, shipK: 3, capK: 8.5, boostK: 1.9 };
+function tuneReturnPace(v, s) {
+  const live = v.parts.filter((p) => !p.gone);
+  const shielded = live.some((p) => getPart(p.defId).shield);
+  const belly = !shielded && live.some((p) => getPart(p.defId).belly);
+  v.retBelly = belly;
+  if (v.landed) { v.retK = 1; return; }
+  const gh = s.body.terrain ? sampleHeight(s.body.terrain, s.rho) : 0;
+  const h = s.alt - Math.max(0, gh);
+  if (belly) {
+    // Real time again from the flip / landing burn down.
+    v.retK = v.ret && v.ret.flip ? 1 : RETURN_PACE.shipK;
+  } else {
+    // Capsules: ease back to real time for the last stretch under the mains.
+    const K = RETURN_PACE.capK;
+    v.retK = h < 250 ? 1 : h < 900 ? 1 + (K - 1) * (h - 250) / 650 : K;
+  }
+}
+
+export function guideReturn(sim, opt = {}) {
+  const v = sim.vessels[sim.active];
+  if (!v || v.exploded) return { done: true };
+  const s = capsuleState(sim, v);
+  tuneReturnPace(v, s);
+  const body = s.body;
+  const input = sim.input;
+  input.sas = 'off';
+  input.rcs = true;
+  const targetPeri = opt.peri ?? (v.retBelly ? RETURN_PACE.shipPeri : 30000);
+  const eps = (v.vx * v.vx + v.vy * v.vy) / 2 - body.mu / s.r;
+  const hm = v.x * v.vy - v.y * v.vx;
+  const e = Math.sqrt(Math.max(0, 1 + (2 * eps * hm * hm) / (body.mu * body.mu)));
+  const a = eps < 0 ? -body.mu / (2 * eps) : Infinity;
+  const peri = eps < 0 ? a * (1 - e) - body.radius : -Infinity;
+  if (!v.ret) v.ret = { phase: 'deorbit' };
+  const engines = v.parts.some((p) => !p.gone && getPart(p.defId).engine && (p.fuel > 0 || v.parts.some((q) => !q.gone && q.fuel > 0)));
+  const nose = v.parts.find((p) => !p.gone && getPart(p.defId).nose);
+  if (v.ret.phase === 'deorbit') {
+    input.point = s.retro;
+    const aligned = Math.abs(((v.angle - s.retro + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 0.08;
+    if (s.alt < (body.atmHeight || 0)) { v.ret.phase = 'entry'; }
+    else if (peri > targetPeri) {
+      if (aligned) { if (engines) input.throttle = 1; else v.dracoThrottle = 1; }
+      return { done: false, phase: 'deorbit', peri };
+    } else { input.throttle = 0; v.dracoThrottle = 0; v.ret.phase = 'coast'; sim.notes.push({ t: sim.t, text: 'Deorbit burn complete' }); sim.log.notes.push('Deorbit burn complete'); ventExcess(sim, v); }
+  }
+  input.throttle = 0;
+  v.dracoThrottle = 0;
+  if (nose && nose.open) sim.commands.push('nose');
+  if (v.ret.phase === 'coast' && s.alt < (body.atmHeight || 0) + 15000) {
+    if (v.parts.some((p) => !p.gone && !p.fired && getPart(p.defId).entrySep)) sim.commands.push('trunk');
+    v.ret.phase = 'entry';
+  }
+  const live = v.parts.filter((p) => !p.gone);
+  const shielded = live.some((p) => getPart(p.defId).shield);
+  const belly = !shielded && live.some((p) => getPart(p.defId).belly);
+  const chutes = live.some((p) => getPart(p.defId).chute && !p.ripped);
+  const fuel = live.reduce((t, p) => t + (p.fuel || 0), 0);
+  const va = Math.atan2(v.vy, v.vx);
+  if (v.ret.phase === 'entry' && !chutes && engines && fuel > 0) {
+    // Powered vehicles (Starship, boosters): fall belly-first or engines-first, then flip and burn to a stop.
+    if (!v.ret.vented) ventExcess(sim, v);
+    const gh = body.terrain ? sampleHeight(body.terrain, s.rho) : 0;
+    const h = Math.max(0, s.alt - Math.max(body.ocean ? 0 : -1e9, gh) - clearance(v));
+    const spd = s.spd;
+    const { thrust, mass } = thrustMass(v);
+    const g = body.mu / (s.r * s.r);
+    const aMax = thrust / Math.max(1, mass);
+    // Flip with enough height left to turn upright and stop: suicide-burn distance plus margin.
+    const stop = (spd * spd) / (2 * Math.max(2, aMax * 0.8 - g));
+    if (!v.ret.flip && h < 15000 && h < stop * 2 + 1500 + spd * 5 && spd < 1200) { v.ret.flip = true; sim.notes.push({ t: sim.t, text: 'Flip and landing burn' }); sim.log.notes.push('Flip and landing burn'); }
+    if (v.ret.flip) {
+      input.point = s.retro;
+      const aligned = Math.abs(Math.atan2(Math.sin(v.angle - s.retro), Math.cos(v.angle - s.retro))) < 0.5;
+      // Deceleration needed to arrive at the water at 2 m/s, plus gravity, as a share of full thrust.
+      const vt = -2;
+      const need = s.vr < vt ? (s.vr * s.vr - vt * vt) / (2 * Math.max(1, h - 1)) : 0;
+      if (!v.ret.burn && (need + g) > aMax * 0.45) v.ret.burn = true;
+      let thr = v.ret.burn ? (need + g) / Math.max(0.1, aMax) : 0;
+      if (v.ret.burn && s.vr > -1) thr = Math.min(thr, g / Math.max(0.1, aMax) * 0.9);
+      input.throttle = aligned || v.ret.burn ? Math.max(0, Math.min(1, thr)) : 0;
+      if (h < 0.5 || v.landed) input.throttle = 0;
+    } else {
+      input.point = belly ? bellyAttitude(v, s, va) : s.retro;
+    }
+  } else {
+    input.point = belly ? bellyAttitude(v, s, va) : s.retro;
+  }
+  if (v.ret.phase === 'entry') chuteSchedule(sim, v, s);
+  if (v.landed) { input.throttle = 0; return { done: true, phase: 'down' }; }
+  return { done: false, phase: v.ret.phase, peri };
+}
+
+/** Thrust available now (sea-level rating) and current mass. */
+function thrustMass(v) {
+  let thrust = 0; let mass = 0;
+  for (const p of v.parts) {
+    if (p.gone) continue;
+    const d = getPart(p.defId);
+    mass += (d.dry || 0) + (p.fuel || 0);
+    if (!d.engine) continue;
+    // Same rules as the engine model: sea-level thrust low down, the active share of a cluster's bells.
+    if (v.profile === 'nova' && p.defId === 'engine-nuclear') continue;
+    thrust += (d.thrustSL || 0) * ((p.activeBells || d.bells || 1) / (d.bells || 1));
+  }
+  return { thrust, mass };
+}
+
+/** Before entry, a reusable vehicle dumps the propellant it will not need, keeping a landing reserve. */
+function ventExcess(sim, v) {
+  v.ret.vented = true;
+  if (v.parts.some((p) => !p.gone && getPart(p.defId).shield)) return;
+  const dry = v.parts.reduce((t, p) => t + (p.gone ? 0 : getPart(p.defId).dry || 0), 0);
+  const fuel = v.parts.reduce((t, p) => t + (p.gone ? 0 : p.fuel || 0), 0);
+  const keep = dry * 0.15;
+  if (fuel <= keep * 1.05) return;
+  const k = keep / fuel;
+  for (const p of v.parts) if (!p.gone && p.fuel) p.fuel *= k;
+  sim.notes.push({ t: sim.t, text: 'Venting excess propellant' });
+  sim.log.notes.push('Venting excess propellant');
+}
+
+/** Belly-first entry: nose about 70 degrees above the flight path, the tiled side into the wind. */
+function bellyAttitude(v, s, va) {
+  const up = s.rho;
+  const c1 = va + 1.22; const c2 = va - 1.22;
+  const upness = (a) => Math.cos(a - up);
+  return upness(c1) > upness(c2) ? c1 : c2;
+}
+
+/** Distance from the vessel's centre to its lowest point (good enough for a landing burn). */
+function groundClear(v) {
+  let lo = 0;
+  for (const p of v.parts) if (!p.gone) lo = Math.min(lo, (p.oy || 0) - getPart(p.defId).h / 2);
+  const cy = v.parts.filter((p) => !p.gone).reduce((t, p) => t + (p.oy || 0), 0) / Math.max(1, v.parts.filter((p) => !p.gone).length);
+  return Math.abs(cy - lo);
 }

@@ -180,6 +180,7 @@ export function createRenderer(canvas) {
     ctx.rotate(-(ang - V.up));
     ctx.scale(V.s * scale, -V.s * scale);
   }
+  function wrapAng(a) { return ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; }
   function screenSpace() { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
 
   // —— Particles ——
@@ -619,7 +620,19 @@ export function createRenderer(canvas) {
       ctx.translate(p.ox - geo.cx + hangX, p.oy - geo.cy + hang);
       ctx.rotate(rot);
       ctx.scale(flip, 1);
-      const info = { t, gear: v.gear, scorch: v.scorch, chute: v.chute, sail: v.sail, bottom: geo.minY - p.oy, hot: d.shape === 'hotring' ? hot : 0 };
+      const info = { t, gear: v.gear, scorch: v.scorch, chute: v.chute, sail: v.sail, bottom: geo.minY - p.oy, hot: d.shape === 'hotring' ? hot : 0, open: !!p.open };
+      if (d.chute) {
+        const kind = d.chuteKind || (p.defId === 'drogue' ? 'drogue' : 'main');
+        const anyDrogue = v.parts.some((q) => !q.gone && getPart(q.defId).chuteKind === 'drogue');
+        const up = !v.chute ? 0 : !d.chuteKind ? v.chute : kind === 'drogue' ? (v.chute === 1 || !anyDrogue ? 1 : 0) : (v.chute >= 2 ? 2 : 0);
+        info.chute = v.chuteCut ? 0 : up; info.chuteCount = d.chuteCount || 1; info.ripped = !!p.ripped;
+        info.collapsed = false;
+        info.infl = Math.min(1, Math.max(0.15, (v.chuteT ?? 99) / 4)); info.chuteKind = kind;
+        // Canopies stream up the airflow, not along the capsule.
+        // World direction behind the capsule (opposite its air-relative motion), expressed in this part's frame.
+        const behind = Math.hypot(v.vx, v.vy) > 0.5 ? Math.atan2(-v.vy, -v.vx) : v.angle;
+        info.chuteLean = -flip * (wrapAng(behind - v.angle) - rot);
+      }
       if (d.shape === 'interstage') {
         const parent = byUid.get(p.parent);
         if (parent && getPart(parent.defId).engine) info.extendUp = getPart(parent.defId).h + 0.15;
@@ -692,13 +705,32 @@ export function createRenderer(canvas) {
         ctx.setTransform(e.m);
         ctx.translate(0, lit[0].y);
         ctx.rotate(gim);
-        drawPlume(ctx, span * 0.92, type, thr, atm.frac, t, e.p.uid + 0.5, { scale: 0.7, alpha: 0.55, diamonds: false });
+        const f1 = e.d.shape === 'f1five';
+        drawPlume(ctx, span * (f1 ? 1.05 : 0.92), type, thr, atm.frac, t, e.p.uid + 0.5, { scale: f1 ? 1.15 : 0.7, alpha: f1 ? 0.85 : 0.55, diamonds: false });
+        if (f1 && atm.frac > 0.2) {
+          // F-1 signature: the fuel-rich turbine exhaust wraps the flame in a dark, sooty sheath right
+          // below the nozzles before it ignites a few metres down.
+          ctx.globalCompositeOperation = 'source-over';
+          const sh = lit[0].ew * 1.5;
+          const sg = ctx.createLinearGradient(0, 0, 0, -sh);
+          sg.addColorStop(0, 'rgba(34,26,20,' + (0.75 * thr * atm.frac) + ')');
+          sg.addColorStop(0.55, 'rgba(60,40,26,' + (0.45 * thr * atm.frac) + ')');
+          sg.addColorStop(1, 'rgba(90,60,30,0)');
+          ctx.fillStyle = sg;
+          for (const b of lit) {
+            if (b.fixed) continue;
+            ctx.beginPath();
+            ctx.ellipse(b.x, -sh * 0.45, b.ew * 0.62, sh * 0.55, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalCompositeOperation = 'lighter';
+        }
       }
       const front = many ? lit.filter((b) => b.z > -0.35) : lit;
       for (const b of front) {
         ctx.setTransform(e.m);
         ctx.translate(b.x, b.y);
-        ctx.rotate(gim);
+        ctx.rotate(b.fixed ? 0 : gim);
         drawPlume(ctx, b.ew, type, thr, atm.frac, t, e.p.uid * 7 + b.x, { scale: many ? 0.55 : 1, alpha: many ? 0.7 : 1, env: many ? 0.3 : lit.length >= 3 ? 0.38 : 1 });
       }
       ctx.setTransform(e.m);
@@ -718,28 +750,215 @@ export function createRenderer(canvas) {
         }
       }
     }
-    // Re-entry plasma on the windward side.
-    const heat = v.heat || 0;
-    if (heat > 120000 && atm.frac > 0.0005) {
-      const k = clamp((heat - 120000) / 900000, 0, 1);
-      const spd = Math.hypot(v.vx, v.vy) || 1;
+    // Released main canopies lie deflated on the ground or water beside the capsule.
+    if (v.chuteCut && v.landed) {
+      const mains = v.parts.filter((q) => !q.gone && !q.ripped && getPart(q.defId).chuteKind === 'main');
+      const n = mains.reduce((t, q) => t + (getPart(q.defId).chuteCount || 1), 0);
+      if (n) {
+        ctx.setTransform(base);
+        const gy = geo.minY - geo.cy;
+        let gw2 = 0; for (const q of v.parts) if (!q.gone) gw2 = Math.max(gw2, Math.abs(q.ox - geo.cx) + getPart(q.defId).w / 2);
+        for (let i = 0; i < n; i++) {
+          const cw = Math.max(2.5, gw2 * 1.3); const cx = gw2 + 1.5 + cw * 0.55 + i * cw * 0.9;
+          ctx.fillStyle = i % 2 ? 'rgba(232,117,46,0.92)' : 'rgba(242,240,234,0.95)';
+          ctx.beginPath(); ctx.moveTo(cx - cw / 2, gy); ctx.quadraticCurveTo(cx - cw * 0.1, gy + cw * 0.28, cx + cw / 2, gy); ctx.closePath(); ctx.fill();
+        }
+      }
+    }
+    // SuperDraco abort plumes and Draco puffs from the capsule's side pods.
+    if (v.superDracoOn || (v.dracoThrottle || 0) > 0) {
+      const cap = v.parts.find((q) => !q.gone && getPart(q.defId).superDraco);
+      if (cap) {
+        const cd = getPart(cap.defId);
+        for (const side of [-1, 1]) {
+          ctx.setTransform(base);
+          ctx.translate(cap.ox - geo.cx + side * cd.w * 0.42, cap.oy - geo.cy - cd.h * 0.1);
+          ctx.globalCompositeOperation = 'lighter';
+          // SuperDraco pairs are canted outward about 20 degrees from the capsule axis.
+          ctx.rotate(side * 0.35);
+          if (v.superDracoOn) drawPlume(ctx, 0.5, 'hypergolic', 1, 1, t, side, { scale: 1.0, diamonds: false });
+          else drawPlume(ctx, 0.12, 'hypergolic', 1, 0.6, t, side, { scale: 0.4, diamonds: false });
+          ctx.globalCompositeOperation = 'source-over';
+        }
+      }
+    }
+    // Re-entry plasma: a shock layer on the windward face, orange when it first lights and white-hot
+    // at peak heating, trailing an ionised wake far behind the vehicle.
+    const pk = v.plasma || 0;
+    if (pk > 0.02 && atm.frac > 0) {
+      // Colour follows the heating; brightness rises quickly so a large ship's sheath reads as clearly
+      // as a capsule's from the first faint glow at the top of the atmosphere.
+      const k = clamp(Math.sqrt(clamp(pk, 0, 1)) * 1.1, 0, 1);
       const va = Math.atan2(v.vy, v.vx);
       screenSpace();
-      frame(v.x, v.y, va - Math.PI / 2, boost);
-      const lead = geo.h * 0.55;
-      drawGlow(ctx, 0, lead, geo.h * 0.6, [255, 140, 90], 0.75 * k);
-      drawGlow(ctx, 0, lead, geo.h * 0.25, [255, 230, 200], 0.9 * k);
-      const g = ctx.createLinearGradient(0, lead, 0, -geo.h * 2.4);
-      g.addColorStop(0, 'rgba(255,170,120,' + 0.55 * k + ')');
-      g.addColorStop(0.4, 'rgba(255,90,140,' + 0.2 * k + ')');
-      g.addColorStop(1, 'rgba(255,60,120,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(-geo.h * 0.35, lead); ctx.quadraticCurveTo(-geo.h * 0.55, -geo.h, -geo.h * 0.2, -geo.h * 2.4);
-      ctx.lineTo(geo.h * 0.2, -geo.h * 2.4); ctx.quadraticCurveTo(geo.h * 0.55, -geo.h, geo.h * 0.35, lead); ctx.fill();
-      void spd;
+      frame(v.x, v.y, va, boost);
+      let gw = 0;
+      for (const q of v.parts) if (!q.gone) { const qd = getPart(q.defId); gw = Math.max(gw, Math.abs(q.ox - geo.cx) * 2 + qd.w); }
+      gw = Math.min(gw || geo.h * 0.4, geo.h * 1.5 + 4);
+      // The vehicle's silhouette as the flow sees it: across the flow and along it.
+      const rel = v.angle - va;
+      const across = 0.5 * (geo.h * Math.abs(Math.sin(rel)) + gw * Math.abs(Math.cos(rel)));
+      const along = 0.5 * (geo.h * Math.abs(Math.cos(rel)) + gw * Math.abs(Math.sin(rel)));
+      const R = Math.max(1, across);
+      const T = Math.min(R, gw * 0.75 + 1);
+      const lead = along + T * 0.06;
+      const flick = 0.85 + 0.15 * Math.sin(t * 37 + v.x * 0.01);
+      const col = k < 0.5 ? [255, 120 + k * 160, 50 + k * 80] : [255, 200 + (k - 0.5) * 100, 130 + (k - 0.5) * 240];
+      ctx.globalCompositeOperation = 'lighter';
+      const sr = Math.sin(rel), cr = Math.cos(rel);
+      const belly = geo.h > gw * 2.5 && Math.abs(sr) > 0.5;
+      // Ionised wake.
+      if (!belly) {
+      // Ionised wake behind the vehicle: soft overlapping glows that fade out along the trail and across it,
+      // instead of one filled outline whose straight base and sides showed as a hard-edged translucent rectangle
+      // when a long body was drawn large (mobile, close zoom).
+      const len = Math.max(R * 1.5, Math.min(R, gw * 2) * (3 + 7 * k));
+      const wa = T < R * 0.6 ? 0.6 : 1; // a long body's broad wake is fainter per unit area
+      const NW = 12;
+      for (let i = 0; i < NW; i++) {
+        const f = (i + 0.5) / NW;
+        const wy = lead * 0.6 - f * (len + lead * 0.6);
+        const wob = Math.sin(t * 2.7 + i * 1.9) * R * 0.12 * f;
+        const rr = R * (1.0 + 0.5 * f) + T * 0.3;
+        const fade = Math.pow(1 - f, 1.3) * Math.min(1, f * NW * 0.5 + 0.35);
+        const wc = f < 0.3 ? col.map(Math.round) : f < 0.65 ? [255, 110, 150] : [200, 80, 255];
+        drawGlow(ctx, wob, wy, rr, wc, 0.42 * k * flick * wa * fade);
+      }
+      }
+      const cs = col.map(Math.round);
+      if (belly) {
+        // A long body flying belly-first: a soft, volumetric bow shock. The compressed layer is brightest
+        // right at the tiled belly and fades outward through a curved envelope that stands off further
+        // toward the ends and wraps round the nose and tail flaps. Behind it a turbulent wake trails aft.
+        const ax = -sr, ay = cr;                        // nose direction in the flow frame (+y = into the flow)
+        const sg = sr >= 0 ? 1 : -1; const nx = cr * sg, ny = sr * sg; // windward normal
+        let bw = 0; // hull width, flaps and fins aside
+        for (const q of v.parts) if (!q.gone && Math.abs(q.ox - geo.cx) < 0.3) bw = Math.max(bw, getPart(q.defId).w);
+        const Wd = (bw || gw * 0.6) / 2;
+        const u0 = geo.minY - geo.cy, u1 = geo.maxY - geo.cy;
+        const P = (u, sOff) => [ax * u + nx * sOff, ay * u + ny * sOff];
+        const nz = (i, ph) => 0.5 + 0.5 * Math.sin(t * (5.3 + ph) + i * 1.7 + ph * 3.1) * Math.sin(t * 2.1 - i * 0.9 + ph);
+        const fl = (i, ph) => 0.82 + 0.18 * nz(i, ph);
+        const depth = Wd * (2.2 + 1.6 * k);               // how far the envelope reaches out from the belly
+        const N = 14;
+        const bellyS = Wd * 0.95;
+        const env = (f) => bellyS + depth * (0.55 + 0.75 * Math.pow(Math.abs(2 * f - 1), 1.6)); // curved: further out at the ends
+        const layers = [
+          { s: 1.0, col: '255,100,50', a: 0.16 },
+          { s: 0.62, col: '255,125,60', a: 0.24 },
+          { s: 0.32, col: '255,150,75', a: 0.34 },
+          { s: 0.1, col: '255,185,115', a: 0.5 },
+        ];
+        ctx.save();
+        ctx.filter = 'blur(' + Math.max(1, Wd * 0.3 * V.s * boost).toFixed(1) + 'px)';
+        for (const L of layers) {
+          for (let i = 0; i < N; i++) {
+            const f0 = i / N, f1 = (i + 1) / N;
+            const o0 = bellyS + (env(f0) - bellyS) * L.s, o1 = bellyS + (env(f1) - bellyS) * L.s;
+            const ua = u0 + (u1 - u0) * f0, ub = u0 + (u1 - u0) * f1;
+            const mid = Math.sin(Math.PI * (f0 + f1) / 2);        // brightest across the middle of the belly
+            const endFade = Math.min(1, Math.min(f0 + f1, 2 - (f0 + f1)) / 0.22);
+            const al = L.a * k * fl(i, L.s) * (0.6 + 0.4 * mid) * (0.25 + 0.75 * endFade);
+            const A0 = P(ua, -Wd * 0.2), A1 = P(ub, -Wd * 0.2), B1 = P(ub, o1), B0 = P(ua, o0);
+            ctx.fillStyle = 'rgba(' + L.col + ',' + al.toFixed(3) + ')';
+            ctx.beginPath(); ctx.moveTo(A0[0], A0[1]); ctx.lineTo(A1[0], A1[1]); ctx.lineTo(B1[0], B1[1]); ctx.lineTo(B0[0], B0[1]); ctx.closePath(); ctx.fill();
+          }
+        }
+        // Wrap-around: the shock curves round the nose and the tail, glowing softly past both ends.
+        for (const [ue, dir] of [[u1, 1], [u0, -1]]) {
+          const c = P(ue + dir * Wd * 0.2, bellyS * 0.55);
+          drawGlow(ctx, c[0], c[1], Wd * (2.2 + 1.2 * k), [255, 140, 75], 0.32 * k * flick);
+          drawGlow(ctx, c[0], c[1], Wd * 1.1, [255, 190, 130], 0.28 * k * flick);
+        }
+        // Flaps catch the flow: small soft glows at the flap tips on the windward side.
+        for (const q of v.parts) {
+          if (q.gone || !/flap/.test(q.defId)) continue;
+          const qd = getPart(q.defId);
+          const tipU = q.oy - geo.cy; const tipS = Math.abs(q.ox - geo.cx) + qd.w * 0.5;
+          const c = P(tipU, Math.min(tipS, bellyS + depth * 0.5));
+          drawGlow(ctx, c[0], c[1], Wd * 1.3, [255, 150, 85], 0.22 * k * fl(q.ox, 2));
+        }
+        ctx.restore();
+        // Turbulent wake trailing aft (downstream, -y in the flow frame): soft blobs that drift and flicker.
+        const wlen = Wd * (10 + 18 * k);
+        const tailC = P(u0 + (u1 - u0) * 0.25, bellyS * 0.4);
+        const M = 16;
+        for (let i = 0; i < M; i++) {
+          const f = (i + 0.5) / M;
+          const drift = (t * 0.35 + i * 0.37) % 1;
+          const wob = Math.sin(t * 3.1 + i * 2.3) * Wd * (0.3 + 1.4 * f) + Math.sin(t * 1.7 - i * 1.1) * Wd * 0.6 * f;
+          const spread = Wd * (0.6 + 1.6 * f);
+          const x = tailC[0] + wob * 0.8 + (drift - 0.5) * spread * 0.4;
+          const y = tailC[1] - f * wlen - drift * Wd;
+          const rr = Wd * (1.4 + 3.2 * f);
+          const aa = 0.3 * k * (1 - f) * (1 - f) * fl(i, 4);
+          drawGlow(ctx, x, y, rr, f < 0.35 ? [255, 150, 90] : f < 0.7 ? [255, 115, 110] : [230, 100, 170], aa);
+        }
+        // The tiles themselves glow faintly orange from the heat: brightest along the belly, fading toward the sides.
+        ctx.save();
+        frame(v.x, v.y, v.angle, boost);
+        ctx.globalCompositeOperation = 'lighter';
+        // Windward normal in the body frame: rotate the flow-frame normal (nx, ny) by -rel.
+        const bs = (nx * cr - ny * sr) >= 0 ? 1 : -1; // +1 if the belly faces body +x
+        const tg = ctx.createLinearGradient(bs * Wd * 1.0, 0, -bs * Wd * 0.6, 0);
+        tg.addColorStop(0, 'rgba(255,125,55,' + (0.55 * k * flick).toFixed(3) + ')');
+        tg.addColorStop(0.45, 'rgba(255,105,45,' + (0.28 * k * flick).toFixed(3) + ')');
+        tg.addColorStop(1, 'rgba(255,90,40,0)');
+        ctx.fillStyle = tg;
+        // Fill each hull part within its own outline (the nose follows its ogive, not its bounding box,
+        // so no glowing rectangle shows in the corners beside the tapered nose).
+        for (const q of v.parts) {
+          if (q.gone || !/^(nose-ship|tank-ship)$/.test(q.defId)) continue; // engine section is mostly open bells: its box showed as a glowing rectangle behind them
+          const qd = getPart(q.defId);
+          const px = q.ox - geo.cx, py = q.oy - geo.cy, w = qd.w, h = qd.h;
+          ctx.save();
+          ctx.beginPath();
+          if (q.defId === 'nose-ship') {
+            const y0 = py - h / 2, y1 = py + h / 2, hh = h, bk = 0.16;
+            ctx.moveTo(px - w / 2, y0);
+            ctx.bezierCurveTo(px - w / 2, y0 + hh * 0.55, px - w * 0.28, y1 - hh * bk * 0.3, px - w * bk * 0.5, y1 - hh * 0.012);
+            ctx.quadraticCurveTo(px, y1 + hh * 0.004, px + w * bk * 0.5, y1 - hh * 0.012);
+            ctx.bezierCurveTo(px + w * 0.28, y1 - hh * bk * 0.3, px + w / 2, y0 + hh * 0.55, px + w / 2, y0);
+            ctx.closePath();
+          } else {
+            ctx.rect(px - w / 2, py - h / 2, w, h);
+          }
+          ctx.clip();
+          ctx.fillRect(-geo.h, u0, geo.h * 2, u1 - u0);
+          ctx.restore();
+        }
+        ctx.restore();
+        frame(v.x, v.y, va, boost);
+      } else {
+
+        // Bow shock cap on the windward side.
+        ctx.fillStyle = 'rgba(' + cs.join(',') + ',' + 0.6 * k * flick + ')';
+        ctx.beginPath(); ctx.ellipse(0, lead * 0.92, R * (1.05 + 0.15 * k), T * (0.35 + 0.25 * k), 0, 0, Math.PI); ctx.fill();
+        const nG = Math.max(1, Math.min(5, Math.round(R / Math.max(T, 0.5))));
+        for (let i = 0; i < nG; i++) {
+          const gx = nG === 1 ? 0 : (-1 + 2 * (i + 0.5) / nG) * R * 0.9;
+          drawGlow(ctx, gx, lead, T * (1.2 + k), cs, 0.7 * k);
+          if (k > 0.45) drawGlow(ctx, gx, lead, T * 0.6, [255, 250, 240], (k - 0.45) * 1.6);
+        }
+      }
     }
     ctx.globalCompositeOperation = 'source-over';
+    // Belly-side flaps sit inside the plasma: redraw them over the glow so they read as solid flaps, not faint outlines.
+    if ((v.plasma || 0) > 0.02 && atm.frac > 0) {
+      const rel2 = v.angle - Math.atan2(v.vy, v.vx);
+      if (geo.h > 20 && Math.abs(Math.sin(rel2)) > 0.5) {
+        for (const q of v.parts) {
+          if (q.gone || !/flap/.test(q.defId)) continue;
+          // both sides
+          const { rot, flip } = partFrameTransform(q);
+          ctx.setTransform(base);
+          ctx.translate(q.ox - geo.cx, q.oy - geo.cy);
+          ctx.rotate(rot);
+          ctx.scale(flip, 1);
+          drawPart(ctx, q, getPart(q.defId), { t, scorch: v.scorch });
+        }
+      }
+    }
     // Hook cable.
     if (v.hook && !v.hook.released) {
       screenSpace();
@@ -783,12 +1002,19 @@ export function createRenderer(canvas) {
         // Scale by how many bells are lit: a three-engine landing burn kicks up far less than a nine-engine liftoff.
         const litFrac = e.p.bells ? Math.sqrt(Math.max(1, e.p.activeBells || e.p.bells) / e.p.bells) : 1;
         const strength = clamp(1 - agl / (plumeLen * 4 + 60), 0.15, 1) * power * litFrac * (v.flew ? 0.6 : 1);
-        const n = Math.ceil(strength * 5 * rate * (dtF * 60));
+        // A returning craft coming down on its landing burn (Starship, boosters) kicks up a thinner cloud than a
+        // liftoff, and that cloud clears within about a second of the engines cutting off, so the landed ship stays visible.
+        const vr = v.vx * ux + v.vy * uy;
+        const landing = !!v.flew && vr < -1;
+        const n = Math.ceil(strength * (landing ? 2.2 : 5) * rate * (dtF * 60));
         for (let k = 0; k < n; k++) {
           const side = Math.random() < 0.5 ? -1 : 1;
           const sp = (14 + Math.random() * 26) * (0.6 + strength * 0.5);
           const kind = Math.random() < 0.88 ? 'steam' : 'dust';
-          spawn(kind, gx + tx * side * Math.random() * 6, gy + ty * side * Math.random() * 6,
+          if (landing) spawn(kind, gx + tx * side * Math.random() * 6, gy + ty * side * Math.random() * 6,
+            tx * side * sp * 1.2 + ux * Math.random() * 3, ty * side * sp * 1.2 + uy * Math.random() * 3,
+            0.8 + Math.random() * 0.7, 2.5 + Math.random() * 3 * strength, 2 + Math.random() * 2, 0.34);
+          else spawn(kind, gx + tx * side * Math.random() * 6, gy + ty * side * Math.random() * 6,
             tx * side * sp + ux * Math.random() * 6, ty * side * sp + uy * Math.random() * 6,
             3 + Math.random() * 4, 4 + Math.random() * 5 * strength, 3 + Math.random() * 4, 0.85);
         }
@@ -839,9 +1065,14 @@ export function createRenderer(canvas) {
         const rg = fx.r || r0;
         const gx = (fx.x / r0) * rg; const gy = (fx.y / r0) * rg;
         const tx = -fx.y / r0; const ty = fx.x / r0;
-        for (let k = 0; k < 30; k++) {
-          const side = Math.random() < 0.5 ? -1 : 1; const sp = 6 + Math.random() * 16;
-          spawn(fx.kind === 'barge' ? 'steam' : 'dust', gx, gy, tx * side * sp + (fx.x / r0) * Math.random() * 3, ty * side * sp + (fx.y / r0) * Math.random() * 3, 2 + Math.random() * 2, 3, 4, 0.7);
+        // A capsule settling under canopies at a few m/s only puffs a little dust (or spray at sea).
+        const sea = fx.kind === 'ocean';
+        const nP = fx.soft ? 7 : 30; const spMax = fx.soft ? 3 : 16;
+        for (let k = 0; k < nP; k++) {
+          const side = Math.random() < 0.5 ? -1 : 1; const sp = (fx.soft ? 1.5 : 6) + Math.random() * spMax;
+          // At sea the spray spreads out low and to the sides and clears quickly, instead of hanging as a cloud over the capsule.
+          if (sea) spawn('steam', gx + tx * side * (1 + Math.random() * 3), gy, tx * side * sp * 1.3, ty * side * sp * 1.3 + (fx.y / r0) * Math.random() * 1.5, 0.9 + Math.random() * 0.7, 1.6, 1.6, 0.32);
+          else spawn(fx.kind === 'barge' ? 'steam' : 'dust', gx, gy, tx * side * sp * 1.3 + (fx.x / r0) * Math.random() * 3, ty * side * sp * 1.3 + (fx.y / r0) * Math.random() * 2, 0.8 + Math.random() * 0.7, 2, 2.5, 0.34);
         }
       }
     }
