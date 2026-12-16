@@ -903,14 +903,28 @@ export function createRenderer(canvas) {
         tg.addColorStop(0.45, 'rgba(255,105,45,' + (0.28 * k * flick).toFixed(3) + ')');
         tg.addColorStop(1, 'rgba(255,90,40,0)');
         ctx.fillStyle = tg;
-        ctx.beginPath();
+        // Fill each hull part within its own outline (the nose follows its ogive, not its bounding box,
+        // so no glowing rectangle shows in the corners beside the tapered nose).
         for (const q of v.parts) {
           if (q.gone || !/^(nose-ship|tank-ship|engine-ship)$/.test(q.defId)) continue;
           const qd = getPart(q.defId);
-          ctx.rect(q.ox - geo.cx - qd.w / 2, q.oy - geo.cy - qd.h / 2, qd.w, qd.h);
+          const px = q.ox - geo.cx, py = q.oy - geo.cy, w = qd.w, h = qd.h;
+          ctx.save();
+          ctx.beginPath();
+          if (q.defId === 'nose-ship') {
+            const y0 = py - h / 2, y1 = py + h / 2, hh = h, bk = 0.16;
+            ctx.moveTo(px - w / 2, y0);
+            ctx.bezierCurveTo(px - w / 2, y0 + hh * 0.55, px - w * 0.28, y1 - hh * bk * 0.3, px - w * bk * 0.5, y1 - hh * 0.012);
+            ctx.quadraticCurveTo(px, y1 + hh * 0.004, px + w * bk * 0.5, y1 - hh * 0.012);
+            ctx.bezierCurveTo(px + w * 0.28, y1 - hh * bk * 0.3, px + w / 2, y0 + hh * 0.55, px + w / 2, y0);
+            ctx.closePath();
+          } else {
+            ctx.rect(px - w / 2, py - h / 2, w, h);
+          }
+          ctx.clip();
+          ctx.fillRect(-geo.h, u0, geo.h * 2, u1 - u0);
+          ctx.restore();
         }
-        ctx.clip();
-        ctx.fillRect(-geo.h, u0, geo.h * 2, u1 - u0);
         ctx.restore();
         frame(v.x, v.y, va, boost);
       } else {
