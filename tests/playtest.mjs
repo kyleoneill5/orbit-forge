@@ -22,7 +22,7 @@ import path from 'node:path';
 const BASE = process.env.PLAYTEST_URL || 'http://localhost:4173/orbit-forge/';
 const OUT = process.env.PLAYTEST_OUT || 'playtest-shots';
 const DEVICES = (process.env.PLAYTEST_DEVICES || 'desktop,mobile').split(',').map((s) => s.trim());
-const PARTS = new Set((process.env.PLAYTEST_PARTS || 'unlock,builder,controls,staging,orbit,fleet,secrets,dragon').split(',').map((s) => s.trim()));
+const PARTS = new Set((process.env.PLAYTEST_PARTS || 'unlock,builder,controls,staging,orbit,fleet,secrets,dragon,saturn').split(',').map((s) => s.trim()));
 fs.mkdirSync(OUT, { recursive: true });
 
 const results = [];
@@ -757,6 +757,42 @@ async function sectionSecrets(browser, device) {
   await ctx.close();
 }
 
+// ——————————————————— Saturn V ———————————————————
+async function sectionSaturn(browser, device) {
+  const area = 'saturn';
+  const { ctx, p } = await openSession(browser, device);
+  await p.press('sandbox');
+  check(device, area, 'Saturn V is in the rocket picker', await pickRocket(p, 'saturn'));
+  await p.page.evaluate(() => { window.__OF.state.zoom = 0.6; });
+  await launchFromBuilder(p);
+  await p.press('auto');
+  // Liftoff: all five F-1s lit, centre engine still on.
+  await p.waitFor(() => window.__OF.state.sim.t > 6, null, 120000);
+  await p.page.evaluate(() => { window.__OF.state.zoom = 0.45; }); await sleep(400);
+  await p.shot('saturn-liftoff');
+  let f = await p.fs();
+  check(device, area, 'liftoff on the S-IC F-1 cluster', f.lit.includes('engine-f1-5') && f.alt > 10, f.lit.join('+'));
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+  for (let i = 0; i < 3; i++) await p.press('warp-up');
+  const ok1 = await p.waitFor(() => window.__OF.state.sim.log.notes.includes('Stage'), null, 900000);
+  await sleep(1500);
+  f = await p.fs();
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1.4; }); await sleep(300);
+  await p.shot('saturn-sii-ignition');
+  const notes = await p.page.evaluate(() => window.__OF.state.sim.log.notes.slice());
+  check(device, area, 'S-IC centre engine cuts off before staging', ok1 && notes.indexOf('Centre engine cutoff') >= 0 && notes.indexOf('Centre engine cutoff') < notes.indexOf('Stage'), notes.slice(0, 6).join(' / '));
+  check(device, area, 'S-II J-2s light right after S-IC separation', f.lit.includes('engine-j2-5'), 'lit ' + f.lit.join('+'));
+  await p.page.evaluate(() => { window.__OF.state.zoom = 1; });
+  const orb = await p.waitFor(() => !window.__OF.state.auto && window.__OF.state.sim.log.notes.includes('Escape tower jettisoned'), null, 1500000);
+  f = await p.fs();
+  const n2 = await p.page.evaluate(() => window.__OF.state.sim.log.notes.slice());
+  check(device, area, 'interstage and escape tower go after S-II ignition', n2.includes('Interstage away') && n2.indexOf('Escape tower jettisoned') > n2.indexOf('Stage'), n2.join(' / ').slice(0, 200));
+  check(device, area, 'Saturn V reaches orbit on autopilot', orb && f.peri > 90000 && !f.exploded, 'Ap ' + (f.apo / 1000).toFixed(0) + ' km, Pe ' + (f.peri / 1000).toFixed(0) + ' km');
+  await p.shot('saturn-orbit');
+  check(device, area, 'no console errors', p.errors.length === 0, p.errors.join(' | '));
+  await ctx.close();
+}
+
 // ——————————————————— Crew Dragon ———————————————————
 /** Game-state snapshot for the capsule checks. */
 async function dragonState(p) {
@@ -916,6 +952,7 @@ try {
     await run('fleet', sectionFleet);
     await run('secrets', sectionSecrets);
     await run('dragon', sectionDragon);
+    await run('saturn', sectionSaturn);
   }
 } finally {
   await browser.close();

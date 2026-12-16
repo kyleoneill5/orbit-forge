@@ -53,7 +53,9 @@ export function heatStep(v, atm, vxRel, vyRel, dt) {
   const flux = rho > 0 ? RE.K * Math.sqrt(rho) * spd ** 3 : 0;
   v.flux = flux;
   v.heatLoad = (v.heatLoad || 0) + flux * dt;
-  v.plasma = Math.min(1, flux / RE.plasmaFlux);
+  // Only hypersonic flow ionises: no glow at subsonic or low supersonic speeds even in thick air.
+  const vAir = Math.hypot(vxRel, vyRel);
+  v.plasma = Math.min(1, flux / RE.plasmaFlux) * Math.min(1, Math.max(0, (vAir - 550) / 450));
   const nose = { x: Math.cos(v.angle), y: Math.sin(v.angle) };
   const right = { x: Math.sin(v.angle), y: -Math.cos(v.angle) };
   // Flow comes from the direction of travel. In the vessel frame (x right, y nose):

@@ -770,8 +770,9 @@ export function createRenderer(canvas) {
       const va = Math.atan2(v.vy, v.vx);
       screenSpace();
       frame(v.x, v.y, va - Math.PI / 2, boost);
-      const R = Math.max(geo.w, geo.h) * 0.5;
-      const lead = Math.min(geo.h, geo.w * 1.6) * 0.5 + R * 0.12;
+      const gw = Number.isFinite(geo.w) ? geo.w : Number.isFinite(geo.maxX - geo.minX) ? geo.maxX - geo.minX : geo.h * 0.4;
+      const R = Math.max(gw, Math.min(geo.h, gw * 1.6)) * 0.5;
+      const lead = Math.min(geo.h, gw * 1.6) * 0.5 + R * 0.12;
       const flick = 0.85 + 0.15 * Math.sin(t * 37 + v.x * 0.01);
       const col = k < 0.5 ? [255, 120 + k * 160, 50 + k * 80] : [255, 200 + (k - 0.5) * 100, 130 + (k - 0.5) * 240];
       ctx.globalCompositeOperation = 'lighter';
