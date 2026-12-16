@@ -585,6 +585,92 @@ export function createRenderer(canvas) {
     return { rot, flip };
   }
 
+  // —— Upper-stage engine covers ——
+  // Every upper-stage engine sits inside an interstage / fairing shell until the stage below it separates.
+  // The shell then breaks into panels that are pushed sideways, tumble and fall away, and fade out once clear.
+  const covers = new Map(); // vessel id:engine uid -> covered last frame
+  function engineCover(v, p, d, byUid) {
+    if (!d.engine) return null;
+    let best = null;
+    for (const q of v.parts) {
+      if (q.gone || q === p) continue;
+      const qd = getPart(q.defId);
+      if (!qd.decoupler || qd.radial) continue;
+      if (q.oy >= p.oy - 0.01) continue;
+      if (Math.abs(q.ox - p.ox) > (qd.w + d.w) / 2) continue;
+      if (!best || q.oy > best.q.oy) best = { q, qd };
+    }
+    if (!best) return null;
+    // Hot staging: the shell lets go the moment the upper engines light, so the plume reads through the vents.
+    if (v.pending && best.qd.hot) return null;
+    // Shell diameter follows the stage it belongs to (the tank above the engines), not a wider separator below.
+    let above = null;
+    for (const q of v.parts) {
+      if (q.gone || q === p) continue;
+      const qd = getPart(q.defId);
+      if (qd.engine || qd.radial || q.oy <= p.oy || Math.abs(q.ox - p.ox) > 0.5) continue;
+      if (!above || q.oy < above.q.oy) above = { q, qd };
+    }
+    const w = (above ? Math.max(above.qd.w, d.w * 0.9) : Math.max(best.qd.w, d.w)) * 1.005;
+    const y0 = p.oy - d.h / 2 - 0.05;
+    const y1 = p.oy + d.h / 2 + 0.1;
+    const id = best.q.defId;
+    const style = id === 'hot-ring' ? 'steel' : id === 'interstage' ? 'carbon' : 'white';
+    return { w, y0, y1, style, key: v.id + ':' + p.uid };
+  }
+  function drawShell(ctx, c, x0, x1) {
+    // x0..x1 in units of half-width (-1..1): full shell or one panel.
+    const w = c.w, h = c.y1 - c.y0, yc = (c.y0 + c.y1) / 2;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x0 * w / 2, c.y0, (x1 - x0) * w / 2, h); ctx.clip();
+    const base = c.style === 'carbon' ? [34, 35, 38] : c.style === 'steel' ? [150, 152, 156] : [228, 228, 224];
+    ctx.fillStyle = cylGrad(ctx, w, base, c.style === 'carbon' ? 0.1 : 0.16, c.style !== 'white');
+    ctx.fillRect(-w / 2, c.y0, w, h);
+    if (c.style === 'steel') {
+      // Stainless: faint vertical panel seams and the ring of hot-staging vents at the bottom.
+      ctx.fillStyle = 'rgba(60,62,66,0.35)';
+      for (let k = 1; k < 8; k++) ctx.fillRect(-w / 2 + (w * k) / 8 - 0.02, c.y0, 0.04, h);
+      ctx.fillStyle = 'rgba(255,255,255,0.10)';
+      ctx.fillRect(-w * 0.2, c.y0, w * 0.06, h);
+    } else if (c.style === 'white') {
+      ctx.strokeStyle = 'rgba(0,0,0,0.16)'; ctx.lineWidth = 0.05;
+      for (let k = 1; k < 6; k++) { const x = -w / 2 + (w * k) / 6; ctx.beginPath(); ctx.moveTo(x, c.y0); ctx.lineTo(x, c.y1); ctx.stroke(); }
+      ctx.fillStyle = 'rgba(20,20,24,0.85)';
+      ctx.fillRect(-w / 2, yc - h * 0.06, w, h * 0.12); // separation band
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.035)';
+      for (let y = c.y0; y < c.y1; y += 0.3) ctx.fillRect(-w / 2, y, w, 0.04);
+    }
+    // End rings.
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(-w / 2, c.y0, w, Math.min(0.16, h * 0.06));
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(-w / 2, c.y1 - Math.min(0.1, h * 0.04), w, Math.min(0.1, h * 0.04));
+    // Cylindrical shading at the edges.
+    const sh = ctx.createLinearGradient(-w / 2, 0, w / 2, 0);
+    sh.addColorStop(0, 'rgba(0,0,0,0.45)'); sh.addColorStop(0.15, 'rgba(0,0,0,0)');
+    sh.addColorStop(0.85, 'rgba(0,0,0,0)'); sh.addColorStop(1, 'rgba(0,0,0,0.45)');
+    ctx.fillStyle = sh; ctx.fillRect(-w / 2, c.y0, w, h);
+    ctx.restore();
+  }
+  function releaseShell(v, c, geo, sim) {
+    const w = localToWorld(0 - geo.cx, (c.y0 + c.y1) / 2 - geo.cy, v.angle);
+    // position of the shell centre relative to the vessel origin (centre of mass)
+    const cx = (c.ox || 0) - geo.cx;
+    const off = localToWorld(cx, (c.y0 + c.y1) / 2 - geo.cy, v.angle);
+    for (const side of [-1, 1]) {
+      const sdx = localToWorld(side, 0, v.angle);
+      const back = localToWorld(0, -1, v.angle);
+      const ox = c.wx != null ? c.wx : v.x + off.x; const oy = c.wy != null ? c.wy : v.y + off.y;
+      debris.push({
+        shell: c, x: ox + sdx.x * c.w * 0.25, y: oy + sdx.y * c.w * 0.25,
+        vx: v.vx + sdx.x * 3.2 + back.x * 1.2, vy: v.vy + sdx.y * 3.2 + back.y * 1.2,
+        ang: v.angle, av: side * -0.7, side, life: 16, maxLife: 16, soi: v.soi,
+      });
+    }
+    void w; void sim;
+  }
+
   function drawVessel(v, body, sim, t, opts = {}) {
     const geo = vesselGeom(v);
     if (!geo) return;
@@ -643,6 +729,31 @@ export function createRenderer(canvas) {
       } else {
         drawPart(ctx, p, d, info);
       }
+    }
+    // Upper-stage engine shells (drawn over the engines, under nothing that matters: flaps sit beside the hull).
+    {
+      const seen = new Set();
+      for (const { p, d } of ordered) {
+        if (!d.engine) continue;
+        const c = engineCover(v, p, d, byUid);
+        const key = v.id + ':' + p.uid;
+        seen.add(key);
+        const was = covers.get(key);
+        if (c) {
+          c.ox = p.ox;
+          // Remember where the shell is in the world this frame; the release uses it, so a split or a
+          // centre-of-mass jump on the staging frame cannot spawn the panels somewhere else on the stack.
+          { const o = localToWorld(p.ox - geo.cx, (c.y0 + c.y1) / 2 - geo.cy, v.angle); c.wx = v.x + o.x; c.wy = v.y + o.y; c.wang = v.angle; }
+          ctx.setTransform(base);
+          ctx.translate(p.ox - geo.cx, -geo.cy);
+          drawShell(ctx, c, -1, 1);
+          covers.set(key, c);
+        } else {
+          if (was) releaseShell(v, was, geo, sim);
+          covers.delete(key);
+        }
+      }
+      void seen;
     }
     // Exhaust pass. Near the ground the flame is cut off at the deck/terrain (it splashes into the dust instead of shining through the ground).
     let clipped = false;
@@ -1122,6 +1233,14 @@ export function createRenderer(canvas) {
   function drawDebris() {
     for (const b of debris) {
       frame(b.x, b.y, b.ang);
+      if (b.shell) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, b.life / 3);
+        const c = { ...b.shell, y0: b.shell.y0 - (b.shell.y0 + b.shell.y1) / 2, y1: b.shell.y1 - (b.shell.y0 + b.shell.y1) / 2 };
+        if (b.side < 0) drawShell(ctx, c, -1, 0); else drawShell(ctx, c, 0, 1);
+        ctx.restore();
+        continue;
+      }
       ctx.save();
       ctx.beginPath();
       if (b.side < 0) ctx.rect(-b.d.w / 2 - 1, -b.d.h, b.d.w / 2 + 1, b.d.h * 2);
@@ -1418,6 +1537,13 @@ export function createRenderer(canvas) {
       if (d.fairing && state.showInside) ctx.globalAlpha = 0.35;
       if (d.engine) drawEngine(ctx, d, { ...p, thrNow: 0 }, info);
       else drawPart(ctx, p, d, info);
+
+      if (d.engine) {
+        const vv = { id: 'b', parts: build.parts.map((q) => ({ ...q, ox: q.wx, oy: q.wy })) };
+        const pp = vv.parts.find((q) => q.uid === p.uid);
+        const c = engineCover(vv, pp, d, null);
+        if (c) { const cc = { ...c, y0: c.y0 - p.wy, y1: c.y1 - p.wy }; ctx.translate((c.oxs || 0), 0); drawShell(ctx, cc, -1, 1); }
+      }
       ctx.globalAlpha = 1;
       if (state.selected === p.uid) {
         ctx.strokeStyle = 'rgba(255,190,90,0.95)';
