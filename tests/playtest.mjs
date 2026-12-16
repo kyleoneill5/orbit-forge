@@ -922,6 +922,7 @@ async function sectionDragon(browser, device) {
     await p.shot('dragon-mains');
     await maxWarp(p);
     d = await untilDragon(p, (x) => x.landed, 900000);
+    await p.page.evaluate(() => { window.__OF.state.zoom = 0.35; }); await sleep(3500);
     await p.shot('dragon-splashdown');
     check(device, area, 'return: good-angle entry ends in a splashdown with shield to spare', d.landed && !d.exploded && d.shield > 0.05, 'splashed ' + d.splashed + ', shield ' + (d.shield ?? 0).toFixed(2) + ', max ' + d.maxG.toFixed(1) + ' g, ' + d.notes.slice(-3).join(' / '));
     check(device, area, 'return: no console errors', p.errors.length === 0, p.errors.join(' | '));
