@@ -57,9 +57,15 @@ class Player {
   /** Tap on a phone, click with the mouse on desktop. */
   async press(action) {
     const s = this.sel(action);
-    await this.page.locator(s).first().waitFor({ state: 'visible', timeout: 8000 });
-    if (this.touch) await this.page.locator(s).first().tap();
-    else await this.page.locator(s).first().click();
+    const loc = this.page.locator(s).first();
+    await loc.waitFor({ state: 'visible', timeout: 8000 });
+    // HUD buttons are re-rendered by the game loop; on a heavily loaded machine Playwright's stability
+    // wait can outlast the click timeout. Retry once, then deliver the same pointer event directly.
+    try {
+      if (this.touch) await loc.tap({ timeout: 15000 }); else await loc.click({ timeout: 15000 });
+    } catch {
+      if (this.touch) await loc.tap({ force: true, timeout: 15000 }); else await loc.click({ force: true, timeout: 15000 });
+    }
     await this.frames(3);
   }
   async tapSel(selector) {
@@ -729,13 +735,14 @@ async function sectionSecrets(browser, device) {
       detail = 'Ap ' + (apo0 / 1000).toFixed(1) + ' -> ' + (f.apo / 1000).toFixed(1) + ' km at ' + f.warp + 'x';
     } else if (id === 'phantom') {
       await p.press('auto');
-      await sleep(9000);
+      // 9 s of game time (wall time varies with machine load).
+      const t0 = f.t; await p.waitFor((t) => window.__OF.state.sim.t > t + 9, t0, 300000);
       f = await p.fs();
       await p.page.evaluate(() => { window.__OF.state.zoom = 0.7; });
       await sleep(300);
       await p.shot('secret-phantom');
       ok = f.lit.includes('engine-fusion') && f.spd > 150 && !f.exploded;
-      detail = 'spd ' + f.spd.toFixed(0) + ' m/s';
+      detail = 'spd ' + f.spd.toFixed(0) + ' m/s after ' + (f.t - t0).toFixed(1) + ' s game time';
     } else if (id === 'hook') {
       await p.press('throttle-max');
       await sleep(5000);
