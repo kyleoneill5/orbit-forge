@@ -820,13 +820,18 @@ async function untilDragon(p, pred, budgetMs) {
   // took 9-12 min of wall time on passes but over 25 min on loaded runs that were then scored as failures
   // while the ship was still descending at 58-74 km. So keep waiting past the wall budget while game time
   // keeps advancing, up to 4x the wall budget, and stop early only if the game clock stalls for 3 min.
-  const start = Date.now(); const hard = start + budgetMs * 4; const gameBudget = budgetMs / 1000;
+  const start = Date.now(); void budgetMs;
   let d = await dragonState(p); const t0 = d.t; let lastT = d.t, lastAdvance = Date.now();
-  while (Date.now() < hard) {
+  for (;;) {
     if (pred(d) || d.exploded) return d;
     await sleep(1000); d = await dragonState(p);
     if (d.t > lastT + 0.01) { lastT = d.t; lastAdvance = Date.now(); }
-    if (Date.now() - start >= budgetMs && (d.t - t0 >= gameBudget || Date.now() - lastAdvance > 180000)) return d;
+    // Decide on game state, not a timer: a mobile Starship return on a loaded box was scored failed at
+    // 4.2 km while still descending, because the 4x wall cap ran out before touchdown. Keep waiting until the
+    // craft is down (landed, splashed or skipped) or has crashed, and give up only if the game clock itself
+    // stops advancing for 10 minutes (a hung page).
+    if (d.splashed || d.skipped) return d;
+    if (Date.now() - lastAdvance > 600000) return d;
   }
   return d;
 }
