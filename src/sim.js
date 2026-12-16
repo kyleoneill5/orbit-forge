@@ -6,6 +6,7 @@ import {
   atmosphere, mapThrottle, orbitFromState, propagateOrbit, timeUntilNu, G0_STD,
 } from './physics.js';
 import { wrapPi, clamp } from './format.js';
+import { heatStep, gLoadStep, skipStep, deployChutes, chuteDrag } from './reentry.js';
 
 export const SPACE_ALT = 90000;
 export const ORBIT_ALT = 100000;
@@ -469,6 +470,42 @@ function doStage(sim) {
   }
 }
 
+/** Launch escape: fire the capsule's abort motors and cut it free of the launch vehicle. */
+function startAbort(sim, v) {
+  const cap = v.parts.find((p) => !p.gone && getPart(p.defId).superDraco);
+  if (!cap) { note(sim, 'No abort system on this craft'); return; }
+  if (v.abort) return;
+  const n0 = sim.vessels.length;
+  const sep = v.parts.find((p) => !p.gone && !p.fired && p.defId === 'dragon-sep');
+  if (sep) { sep.fired = true; splitVessel(sim, v); }
+  for (const nv of sim.vessels.slice(n0)) {
+    nv.throttle = 0; nv.autoInput = { throttle: 0, stickX: 0, sas: 'off' }; nv.autoAscent = false; nv.abortDebris = true;
+    for (const q of nv.parts) q.thrNow = 0;
+  }
+  v.landed = false;
+  v.abort = { t: 0, burn: getPart(cap.defId).superDraco.time, thrust: getPart(cap.defId).superDraco.thrust, phase: 'burn' };
+  sim.input.throttle = 0;
+  v.throttle = 0;
+  note(sim, 'Abort: SuperDracos firing');
+  sim.fx.push({ type: 'stage', x: v.x, y: v.y, soi: v.soi });
+}
+
+function toggleNose(sim, v) {
+  const n = v.parts.find((p) => !p.gone && getPart(p.defId).nose);
+  if (!n) return;
+  n.open = !n.open;
+  note(sim, n.open ? 'Nose cone open' : 'Nose cone closed');
+}
+
+function jettisonTrunk(sim, v) {
+  const ts = v.parts.find((p) => !p.gone && !p.fired && p.defId === 'trunk-sep');
+  if (!ts) return;
+  // Anything still below the trunk (the second stage) goes with it.
+  ts.fired = true;
+  splitVessel(sim, v);
+  note(sim, 'Trunk jettisoned');
+}
+
 function cycleEngines(v) {
   const clusters = v.parts.filter((p) => !p.gone && getPart(p.defId).presets);
   if (!clusters.length) return;
@@ -484,8 +521,11 @@ function consume(sim) {
   const v = activeVessel(sim);
   for (const c of sim.commands) {
     if (c === 'stage') doStage(sim);
-    else if (c === 'chute' && v) v.chute = Math.min(2, (v.chute || 0) + 1);
+    else if (c === 'chute' && v) { for (const n of deployChutes(v, Math.hypot(v.vx, v.vy))) note(sim, n); }
     else if (c === 'gear' && v) v.gear = !v.gear;
+    else if (c === 'abort' && v) startAbort(sim, v);
+    else if (c === 'nose' && v) toggleNose(sim, v);
+    else if (c === 'trunk' && v) jettisonTrunk(sim, v);
     else if (c === 'engines' && v) cycleEngines(v);
     else if (c === 'translate') sim.input.translate = !sim.input.translate;
     else if (c === 'rcs') sim.input.rcs = !sim.input.rcs;
@@ -849,6 +889,7 @@ function integrateVessel(sim, v, dt, isActive) {
   const gmag = body.mu / (r * r);
   let fx = -(v.x / r) * gmag * props.m;
   let fy = -(v.y / r) * gmag * props.m;
+  const gx0 = fx; const gy0 = fy;
   let torque = 0;
 
   // Engines.
@@ -913,6 +954,24 @@ function integrateVessel(sim, v, dt, isActive) {
     }
   }
 
+  // SuperDraco abort burn and Draco translation/deorbit thrust.
+  {
+    const cap = v.parts.find((p) => !p.gone && (getPart(p.defId).superDraco || getPart(p.defId).draco));
+    if (cap) {
+      const cd = getPart(cap.defId);
+      const nd = noseDir(v.angle);
+      if (v.abort && v.abort.t < v.abort.burn) {
+        v.abort.t += dt;
+        fx += nd.x * v.abort.thrust; fy += nd.y * v.abort.thrust;
+        v.landed = false;
+        v.superDracoOn = true;
+      } else v.superDracoOn = false;
+      if (cd.draco && (v.dracoThrottle || 0) > 0) {
+        fx += nd.x * cd.draco * v.dracoThrottle; fy += nd.y * cd.draco * v.dracoThrottle;
+      }
+    }
+  }
+
   // Aero.
   const vx = v.vx;
   const vy = v.vy;
@@ -932,24 +991,36 @@ function integrateVessel(sim, v, dt, isActive) {
   for (const p of v.parts) {
     if (p.gone) continue;
     const d = getPart(p.defId);
-    axial += d.cdAxial * d.w * 0.85;
+    axial += d.cdAxial * d.w * 0.85 + (d.shield ? 1.25 * Math.PI * (d.w / 2) ** 2 * d.shield : 0); // blunt capsules are draggy
     side += d.cdSide * d.w * Math.min(d.h, 18) * 0.12;
     finK += (d.fin || 0) + (d.grid || 0);
     wing += (d.wing || 0) * d.w;
     flap += d.flap || 0;
-    if (v.chute && d.chute) chute += d.chute * (v.chute >= 2 ? 90 : 28);
     shield += d.shield || 0;
     belly += d.belly || 0;
     rcs += d.rcs || 0;
     auth += d.torque || 0;
   }
+  chute = chuteDrag(v);
   if (belly > 0) side += 28 * belly;
   const q = 0.5 * atm.rho * spd * spd;
-  const cd = axial * Math.cos(aoa) ** 2 + (side + chute) * Math.sin(aoa) ** 2 + chute * 0.25;
+  const cd = axial * Math.cos(aoa) ** 2 + side * Math.sin(aoa) ** 2 + chute;
   if (spd > 1 && atm.rho > 0) {
     const drag = q * Math.max(0.15, cd);
     fx += -(vx / spd) * drag;
     fy += -(vy / spd) * drag;
+    // Blunt capsules fly with an offset centre of mass: a little lift (L/D about 0.3), held lift-up.
+    const ld = v.parts.reduce((a, p) => Math.max(a, p.gone ? 0 : getPart(p.defId).liftLD || 0), 0);
+    if (ld > 0 && !v.chute) {
+      const nd = noseDir(v.angle);
+      const fwd = (vx * nd.x + vy * nd.y) / spd;
+      if (fwd < -0.6) {
+        let px = -vy / spd; let py = vx / spd;
+        const sgn = (px * v.x + py * v.y) * (v.liftDown ? -1 : 1) >= 0 ? 1 : -1;
+        const lift = drag * ld * sgn;
+        fx += px * lift; fy += py * lift;
+      }
+    }
     if (wing > 0) {
       const lift = q * wing * 0.35 * Math.sin(2 * aoa);
       fx += -(vy / spd) * lift;
@@ -995,13 +1066,26 @@ function integrateVessel(sim, v, dt, isActive) {
   v.y += v.vy * dt;
   v.angle = wrapPi(v.angle + v.angVel * dt);
 
-  // Heat.
-  const flux = 0.9e-4 * atm.rho * spd ** 3;
-  const intake = Math.max(0.25, 1.1 - shield * 0.45) * (v.parts.some((p) => !p.gone && getPart(p.defId).fairing) ? 0.45 : 1);
-  v.heat += flux * intake * dt;
-  v.heat -= v.heat * 0.12 * dt;
-  const limit = 1600000 + shield * 1800000 + belly * 2200000;
-  if (v.heat > limit && spd > 200) explode(sim, v, 'Burned up');
+  // Heat, g-load and skip-out (see reentry.js).
+  {
+    const burned = heatStep(v, atm, vx, vy, dt);
+    for (const p of burned) {
+      const d = getPart(p.defId);
+      if (d.command || v.parts.filter((q) => !q.gone).length <= 1) { explode(sim, v, 'Burned up: ' + d.name); break; }
+      p.gone = true;
+      for (const c of v.parts) if (c.parent === p.uid) c.parent = null;
+      note(sim, d.name + ' burned up');
+      sim.fx.push({ type: 'explosion', x: v.x, y: v.y, soi: v.soi, big: false });
+    }
+    if (!v.exploded && !v.landed) {
+      const crewed = v.parts.some((p) => !p.gone && (getPart(p.defId).command || 0) >= 3);
+      const why = gLoadStep(v, (fx - gx0) / props.m, (fy - gy0) / props.m, dt, crewed);
+      if (why && atm.rho > 0) explode(sim, v, why);
+    } else if (v.landed) v.gLoad = 1;
+    const vr2 = (v.vx * v.x + v.vy * v.y) / r;
+    const sk = skipStep(v, alt, vr2, body.atmHeight);
+    if (sk) note(sim, sk);
+  }
 
   // Power.
   const sunlit = true;
@@ -1048,14 +1132,14 @@ function collide(sim, v, body, props) {
     if (v.landed && alt > clear + 2) v.landed = false;
     return;
   }
-  if (vn0 >= 0 && (sim.input.throttle || 0) > 0.15 && alt > clear - 0.8) return;
+  if (vn0 >= 0 && ((sim.input.throttle || 0) > 0.15 || v.superDracoOn) && alt > clear - 0.8) return;
   const vn = vn0;
   const upright = Math.abs(wrapPi(v.angle - ang));
   const legs = v.gear || v.parts.some((p) => !p.gone && getPart(p.defId).leg);
   let limit = 5;
   if (legs && v.gear) limit = 9;
   if (v.chute) limit = 11;
-  if (kind === 'ocean' && !pad) limit = 3;
+  if (kind === 'ocean' && !pad) limit = v.chute && v.parts.some((p) => !p.gone && getPart(p.defId).shield) ? 12 : 3;
   if (vn < -limit) {
     explode(sim, v, kind === 'ocean' ? 'Lost at sea' : 'Hard landing');
     return;
@@ -1067,7 +1151,7 @@ function collide(sim, v, body, props) {
     v.vx -= vn * nrm.x;
     v.vy -= vn * nrm.y;
   }
-  const thrusting = (v === activeVessel(sim) ? sim.input.throttle : v.throttle) > 0.2;
+  const thrusting = (v === activeVessel(sim) ? sim.input.throttle : v.throttle) > 0.2 || !!v.superDracoOn;
   if (!thrusting) {
     v.vx *= 0.55;
     v.vy *= 0.55;
@@ -1097,7 +1181,7 @@ function collide(sim, v, body, props) {
         v.landLogged = true;
         v.landAlt = Math.hypot(v.x, v.y) - body.radius;
         sim.fx.push({ type: 'land', x: v.x, y: v.y, soi: v.soi, kind, r: groundR });
-        note(sim, kind === 'barge' ? 'Landed on drone ship Of Course I Still Love You' : kind === 'pad' ? 'Landed at the zone' : `Landed on ${body.name}`);
+        if (kind === 'ocean') { v.splashed = true; note(sim, 'Splashdown'); } else note(sim, kind === 'barge' ? 'Landed on drone ship Of Course I Still Love You' : kind === 'pad' ? 'Landed at the zone' : `Landed on ${body.name}`);
       }
     }
   }

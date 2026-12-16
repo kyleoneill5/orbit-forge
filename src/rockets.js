@@ -34,10 +34,13 @@ export function buildHopper() {
 export function buildAether(crew = false) {
   const k = stackBuilder(crew ? 'Falcon 9 Crew' : 'Falcon 9');
   if (crew) {
-    const pod = k.setRoot('pod-drake');
-    k.onto(pod, 'chute-h', 'top');
-    const trunk = k.below('trunk');
-    k.onto(trunk, 'dock-s', 'top');
+    k.setRoot('dragon-nose');
+    const pod = k.below('pod-drake');
+    k.onto(pod, 'dragon-drogues', 'left');
+    k.onto(pod, 'dragon-mains', 'right');
+    k.below('trunk-sep');
+    k.below('trunk');
+    k.below('dragon-sep');
   } else {
     k.setRoot('fairing');
     const satParent = k.below('tank-upper');

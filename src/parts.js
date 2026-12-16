@@ -124,9 +124,11 @@ add({
 });
 add({
   id: 'pod-drake', name: 'Crew Dragon', category: 'Command', shape: 'capsule',
-  blurb: 'A gumdrop crew ship with a service trunk node. Built to dock.',
-  w: 3.7, h: 4.2, dry: 4200, command: 4, torque: 70000, battery: 260, shield: 0.85,
-  nodes: [node('bottom', 0, -2.1, 'down', 'stack'), node('top', 0, 2.1, 'up', 'stack')],
+  blurb: 'Four seats, a PICA-X heat shield, 16 Draco thrusters and 8 SuperDraco abort engines.',
+  w: 3.7, h: 4.2, dry: 9500, command: 4, torque: 70000, battery: 260, shield: 0.85, rcs: 16,
+  liftLD: 0.28, superDraco: { thrust: 8 * 71000, time: 6 }, draco: 16 * 400,
+  nodes: [node('bottom', 0, -2.1, 'down', 'stack'), node('top', 0, 2.1, 'up', 'stack'),
+    node('left', -1.2, 1.2, 'left', 'radial'), node('right', 1.2, 1.2, 'right', 'radial')],
   unlock: 'm-pad',
 });
 add({
@@ -668,6 +670,35 @@ add({
   blurb: 'A little fusion fuel goes a long way.',
   w: 2, h: 2, dry: 400, fuel: 800, fuelType: 'fusion',
   nodes: stack(2, 2, false), secret: 'phantom', unlock: 'secret',
+});
+
+// —— Crew Dragon ——
+add({
+  id: 'dragon-nose', name: 'Dragon Nose Cone', category: 'Aero', shape: 'dragon-nose',
+  blurb: 'Hinged cover over the docking port and the forward Dracos. Opens in orbit, closes for entry.',
+  w: 2.4, h: 1.1, dry: 150, nose: 1, nodes: [node('bottom', 0, -0.55, 'down', 'stack')], unlock: 'm-pad',
+});
+add({
+  id: 'dragon-drogues', name: 'Dragon Drogues', category: 'Aero', shape: 'chute',
+  blurb: 'Two drogue chutes. Rated to about 250 m/s; open them faster and they tear.',
+  w: 0.7, h: 0.4, dry: 60, chute: 0.35, chuteKind: 'drogue', chuteCount: 2, ripSpeed: 250,
+  nodes: [node('inner', 0, -0.2, 'down', 'radial')], unlock: 'm-pad',
+});
+add({
+  id: 'dragon-mains', name: 'Dragon Mains', category: 'Aero', shape: 'chute',
+  blurb: 'Four main chutes. Rated to about 110 m/s; they rip above that.',
+  w: 0.9, h: 0.5, dry: 260, chute: 8.5, chuteKind: 'main', chuteCount: 4, ripSpeed: 110,
+  nodes: [node('inner', 0, -0.25, 'down', 'radial')], unlock: 'm-pad',
+});
+add({
+  id: 'trunk-sep', name: 'Trunk Separation', category: 'Structure', shape: 'decoupler',
+  blurb: 'Lets the capsule leave its trunk before entry.', w: 3.7, h: 0.25, dry: 80, decoupler: 1,
+  nodes: stack(3.7, 0.25, false), unlock: 'm-pad',
+});
+add({
+  id: 'dragon-sep', name: 'Dragon Separation', category: 'Structure', shape: 'decoupler',
+  blurb: 'Releases Dragon from the second stage.', w: 3.7, h: 0.35, dry: 120, decoupler: 1,
+  nodes: stack(3.7, 0.35, false), unlock: 'm-pad',
 });
 
 // —— Saturn V (Apollo) ——

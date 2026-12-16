@@ -455,3 +455,93 @@ export function updateRecoveries(sim) {
     if (v.recTgt) guideRecovery(sim, v.recTgt, v, v.autoInput);
   }
 }
+
+
+// ——————————————————— Capsule abort and return from orbit ———————————————————
+
+function capsuleState(sim, v) {
+  const body = sim.system[v.soi];
+  const r = Math.hypot(v.x, v.y);
+  const alt = r - body.radius;
+  const vr = (v.vx * v.x + v.vy * v.y) / r;
+  const spd = Math.hypot(v.vx, v.vy);
+  return { body, r, alt, vr, spd, rho: Math.atan2(v.y, v.x), retro: Math.atan2(v.vy, v.vx) + Math.PI };
+}
+
+function chuteSchedule(sim, v, s) {
+  const has = (k) => v.parts.some((p) => !p.gone && getPart(p.defId).chute && (getPart(p.defId).chuteKind || (p.defId === 'drogue' ? 'drogue' : 'main')) === k);
+  const drogues = has('drogue');
+  if (!v.chute && s.vr < 0 && s.alt < 6500 && s.spd < 235 && (drogues || s.spd < 100)) sim.commands.push('chute');
+  else if (v.chute === 1 && drogues && s.vr < 0 && s.alt < 2200 && s.spd < 100) sim.commands.push('chute');
+}
+
+/** After a launch abort: burn, coast, drop the trunk, turn shield-first, drogues, mains, touchdown. */
+export function guideAbort(sim) {
+  const v = sim.vessels[sim.active];
+  if (!v || !v.abort || v.exploded) return { done: true };
+  const s = capsuleState(sim, v);
+  const input = sim.input;
+  input.throttle = 0;
+  input.sas = 'off';
+  input.rcs = true;
+  if (v.abort.t < v.abort.burn) {
+    // Climb away, canted a little downrange so the capsule clears the pad and the vehicle.
+    if (v.abort.aim == null) v.abort.aim = s.alt < 2000 ? s.rho - 0.12 : Math.atan2(v.vy, v.vx);
+    input.point = v.abort.aim;
+    v.abort.phase = 'burn';
+    return { done: false, phase: 'burn' };
+  }
+  if (v.abort.phase === 'burn') v.abort.phase = 'coast';
+  if (v.abort.phase === 'coast') {
+    input.point = Math.atan2(v.vy, v.vx);
+    if (s.vr < 0) { v.abort.phase = 'descent'; sim.commands.push('trunk'); }
+    return { done: false, phase: 'coast' };
+  }
+  input.point = s.retro;
+  chuteSchedule(sim, v, s);
+  if (v.landed) { v.abort.phase = 'down'; return { done: true, phase: 'down' }; }
+  return { done: false, phase: 'descent' };
+}
+
+/**
+ * Return from orbit: retro burn (main engine if any, else the Draco thrusters) down to the entry
+ * perigee, close the nose, drop the trunk above the air, fly shield-first and bring out the chutes.
+ */
+export function guideReturn(sim, opt = {}) {
+  const v = sim.vessels[sim.active];
+  if (!v || v.exploded) return { done: true };
+  const s = capsuleState(sim, v);
+  const body = s.body;
+  const input = sim.input;
+  input.sas = 'off';
+  input.rcs = true;
+  const targetPeri = opt.peri ?? 30000;
+  const eps = (v.vx * v.vx + v.vy * v.vy) / 2 - body.mu / s.r;
+  const hm = v.x * v.vy - v.y * v.vx;
+  const e = Math.sqrt(Math.max(0, 1 + (2 * eps * hm * hm) / (body.mu * body.mu)));
+  const a = eps < 0 ? -body.mu / (2 * eps) : Infinity;
+  const peri = eps < 0 ? a * (1 - e) - body.radius : -Infinity;
+  if (!v.ret) v.ret = { phase: 'deorbit' };
+  const engines = v.parts.some((p) => !p.gone && getPart(p.defId).engine && (p.fuel > 0 || v.parts.some((q) => !q.gone && q.fuel > 0)));
+  const nose = v.parts.find((p) => !p.gone && getPart(p.defId).nose);
+  if (v.ret.phase === 'deorbit') {
+    input.point = s.retro;
+    const aligned = Math.abs(((v.angle - s.retro + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 0.08;
+    if (s.alt < (body.atmHeight || 0)) { v.ret.phase = 'entry'; }
+    else if (peri > targetPeri) {
+      if (aligned) { if (engines) input.throttle = 1; else v.dracoThrottle = 1; }
+      return { done: false, phase: 'deorbit', peri };
+    } else { input.throttle = 0; v.dracoThrottle = 0; v.ret.phase = 'coast'; sim.notes.push({ t: sim.t, text: 'Deorbit burn complete' }); sim.log.notes.push('Deorbit burn complete'); }
+  }
+  input.throttle = 0;
+  v.dracoThrottle = 0;
+  if (nose && nose.open) sim.commands.push('nose');
+  if (v.ret.phase === 'coast' && s.alt < (body.atmHeight || 0) + 15000) {
+    if (v.parts.some((p) => !p.gone && !p.fired && p.defId === 'trunk-sep')) sim.commands.push('trunk');
+    v.ret.phase = 'entry';
+  }
+  input.point = s.retro;
+  if (v.ret.phase === 'entry') chuteSchedule(sim, v, s);
+  if (v.landed) return { done: true, phase: 'down' };
+  return { done: false, phase: v.ret.phase, peri };
+}
