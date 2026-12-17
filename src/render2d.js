@@ -271,7 +271,12 @@ export function createRenderer(canvas) {
   function drawPlanet(body, camAlt, opts = {}) {
     const R = body.radius;
     const span = W / V.s;
-    const farA = opts.far != null ? opts.far : clamp((span - 15000) / 50000, 0, 1);
+    // Switch from the near landscape to the textured globe only once the globe is small enough on screen for
+    // its texture to stay crisp (it used to swap in at 15-65 km wide, magnifying the texture into blocky
+    // continents that did not line up with the near coastline).
+    const discPx = 2 * R * V.s * dpr;
+    const farA = opts.far != null ? opts.far : clamp((2400 - discPx) / 700, 0, 1);
+    void span;
     const [ox, oy] = w2s(0, 0);
     const rs = R * V.s;
     // Far: textured disc, terminator, atmosphere rim.
@@ -286,7 +291,7 @@ export function createRenderer(canvas) {
         ctx.fillStyle = ag;
         ctx.beginPath(); ctx.arc(ox, oy, (R + atmH) * V.s, 0, TAU); ctx.fill();
       }
-      const tex = planetDisc(body, body.id === 'earth' ? 768 : 384);
+      const tex = planetDisc(body, body.id === 'earth' ? 1536 : 512);
       ctx.save();
       ctx.globalAlpha = farA;
       ctx.translate(ox, oy);
@@ -328,12 +333,16 @@ export function createRenderer(canvas) {
     const haze = clamp(camAlt / 30000, 0, 1);
     const gy0 = hy;
     const gy1 = Math.max(hy + 40, H);
+    // Wide views: land and sea fade into one common under-surface tone so a coastline is not a hard wall.
+    const wide = clamp((halfDiag - 6000) / 20000, 0, 1);
+    const under = [22, 34, 42];
     // Ocean everywhere at sea level.
     if (body.ocean) {
       const og = ctx.createLinearGradient(0, gy0, 0, gy1);
       og.addColorStop(0, rgb(mix([150, 180, 200], [120, 150, 190], haze)));
-      og.addColorStop(0.08, rgb(mix([52, 96, 128], [70, 100, 140], haze)));
-      og.addColorStop(1, rgb([10, 34, 58]));
+      og.addColorStop(0.08, rgb(mix(mix([52, 96, 128], [70, 100, 140], haze), under, wide * 0.6)));
+      og.addColorStop(0.3, rgb(mix(mix([52, 96, 128], [10, 34, 58], 0.4), under, wide)));
+      og.addColorStop(1, rgb(mix([10, 34, 58], under, wide)));
       ctx.fillStyle = og;
       ctx.beginPath();
       pts.forEach((p, i) => { const [x, y] = w2s(Math.cos(p.a) * R, Math.sin(p.a) * R); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
@@ -343,7 +352,7 @@ export function createRenderer(canvas) {
       // Sun glitter on the water.
       ctx.globalCompositeOperation = 'lighter';
       const gl = ctx.createRadialGradient(W * 0.25, hy + 6, 0, W * 0.25, hy + 6, W * 0.4);
-      gl.addColorStop(0, 'rgba(255,240,210,0.22)'); gl.addColorStop(1, 'rgba(255,240,210,0)');
+      gl.addColorStop(0, 'rgba(255,240,210,' + (0.22 * (1 - wide)) + ')'); gl.addColorStop(1, 'rgba(255,240,210,0)');
       ctx.fillStyle = gl;
       ctx.fillRect(0, hy, W, H - hy);
       ctx.globalCompositeOperation = 'source-over';
@@ -354,8 +363,9 @@ export function createRenderer(canvas) {
     const landMid = body.kind === 'earth' ? [86, 102, 62] : (body.colorA || [0.5, 0.5, 0.5]).map((x) => x * 220);
     const landLow = body.kind === 'earth' ? [44, 58, 34] : (body.colorB || [0.3, 0.3, 0.3]).map((x) => x * 200);
     lg.addColorStop(0, rgb(mix(landTop, [150, 170, 200], haze)));
-    lg.addColorStop(0.1, rgb(mix(landMid, [120, 140, 170], haze * 0.8)));
-    lg.addColorStop(1, rgb(landLow));
+    lg.addColorStop(0.1, rgb(mix(mix(landMid, [120, 140, 170], haze * 0.8), under, wide * 0.6)));
+    lg.addColorStop(0.3, rgb(mix(mix(landMid, landLow, 0.4), under, wide)));
+    lg.addColorStop(1, rgb(mix(landLow, under, wide)));
     ctx.fillStyle = lg;
     let i = 0;
     while (i <= N) {
@@ -406,7 +416,10 @@ export function createRenderer(canvas) {
 
   // —— Clouds ——
   function drawClouds(sim, body, camAlt) {
-    if (body.id !== 'earth' || V.s < 0.004) return;
+    // Cloud sprites belong to the near view: fade them out as the view widens and the globe (with its own
+    // cloud layer) takes over, instead of leaving a scattered ring of specks floating over the horizon.
+    const cloudA = clamp((V.s - 0.006) / 0.03, 0, 1) * (1 - clamp((2400 - 2 * body.radius * V.s * dpr) / 700, 0, 1));
+    if (body.id !== 'earth' || cloudA <= 0.01) return;
     const site = sim.launchAngle || 0.35;
     const camAng = Math.atan2(V.cy, V.cx);
     for (let k = -120; k <= 220; k++) {
@@ -423,7 +436,7 @@ export function createRenderer(canvas) {
         const [sx, sy] = w2s(Math.cos(aa) * r, Math.sin(aa) * r);
         const px = size * (0.7 + hash(k + j * 2) * 0.6) * V.s;
         if (sx < -px || sx > W + px || sy < -px || sy > H + px) continue;
-        ctx.globalAlpha = 0.8;
+        ctx.globalAlpha = 0.8 * cloudA;
         ctx.drawImage(sprites.steam[(k + j) & 3], sx - px, sy - px * 0.55, px * 2, px * 1.1);
       }
     }
@@ -677,7 +690,10 @@ export function createRenderer(canvas) {
     const alt = Math.hypot(v.x, v.y) - body.radius;
     const atm = atmosphere(body, Math.max(0, alt));
     const pxH = geo.h * V.s;
-    const boost = opts.boost && pxH < 46 ? 46 / Math.max(pxH, 0.01) : 1;
+    // True scale at every zoom: the craft is never inflated against the pad, tower, ground or other stages
+    // (that made distances look wrong when zoomed out). A clean marker takes over once it is a few pixels tall.
+    const boost = 1;
+    void pxH;
     const [vsx, vsy] = w2s(v.x, v.y);
     const reach = (geo.h * 4 + 200) * V.s * boost;
     if (vsx < -reach || vsx > W + reach || vsy < -reach || vsy > H + reach) return;
@@ -1304,6 +1320,34 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
+  /** Wide zoom: a crisp marker on each craft that has shrunk to a few pixels (true scale is kept). */
+  function drawMarkers(sim, v, body) {
+    screenSpace();
+    for (const o of sim.vessels) {
+      if (o.exploded || o.soi !== v.soi) continue;
+      const g = vesselGeom(o); if (!g) continue;
+      const px = g.h * V.s;
+      const a = clamp((18 - px) / 10, 0, 1);
+      if (a <= 0.02) continue;
+      const [x, y] = w2s(o.x, o.y);
+      if (x < -20 || x > W + 20 || y < -20 || y > H + 20) continue;
+      const act = o === v;
+      const r = act ? 7 : 4.5;
+      ctx.globalAlpha = a * (act ? 1 : 0.8);
+      ctx.lineWidth = act ? 2 : 1.5;
+      ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+      ctx.beginPath(); ctx.arc(x, y, r + 1.5, 0, TAU); ctx.stroke();
+      ctx.strokeStyle = act ? '#ffffff' : 'rgba(200,215,235,0.9)';
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+      if (act) { // heading tick
+        const ang = -(o.angle - V.up) - Math.PI / 2;
+        const dx = Math.cos(ang), dy = Math.sin(ang);
+        ctx.beginPath(); ctx.moveTo(x + dx * (r + 1), y + dy * (r + 1)); ctx.lineTo(x + dx * (r + 7), y + dy * (r + 7)); ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
   function renderFlight(state, dt) {
     const sim = state.sim;
     const v = sim.vessels[sim.active];
@@ -1326,6 +1370,7 @@ export function createRenderer(canvas) {
       drawVessel(o, body, sim, perfT, { boost: false });
     }
     if (!v.exploded) drawVessel(v, body, sim, perfT, { boost: true });
+    drawMarkers(sim, v, body);
     drawParticles((p) => p.kind !== 'smoke' && p.kind !== 'soot');
     if (shimmer) {
       // Never ripple another craft (a just-separated stage sitting in the exhaust would look like it is melting).
