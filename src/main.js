@@ -517,10 +517,18 @@ function buildHud() {
   // Left dock: labelled sections (Flight, Staging, Return / land) above the thumb steering arrows.
   // Section bodies are filled by updateHud; empty sections hide themselves.
   const sec = (id, label) => el('section', { class: 'dock-sec', 'data-sec': id }, [el('h6', { text: label }), el('div', { class: 'dock-body', id: 'sec-' + id })]);
-  left.append(
-    el('div', { class: 'dock' }, [sec('flight', 'Flight'), sec('staging', 'Staging'), sec('return', 'Return / land')]),
-    el('div', { class: 'row steer-row' }, [steerL, steerR]),
-  );
+  // The dock is compact and collapsible (one tap on the Controls pill); the choice is remembered.
+  const dock = el('div', { class: 'dock' }, [sec('flight', 'Flight'), sec('staging', 'Staging'), sec('return', 'Return / land')]);
+  const dockWrap = el('div', { class: 'dock-wrap' + (state.save.settings.dockClosed ? ' closed' : '') });
+  const dockBtn = el('button', { class: 'dock-toggle', type: 'button', 'data-action': 'dock-toggle', 'aria-expanded': String(!state.save.settings.dockClosed), html: '<span>Controls</span><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
+  dockBtn.addEventListener('click', () => {
+    const closed = !dockWrap.classList.contains('closed');
+    dockWrap.classList.toggle('closed', closed);
+    dockBtn.setAttribute('aria-expanded', String(!closed));
+    state.save.settings.dockClosed = closed; writeSave(state.save);
+  });
+  dockWrap.append(dock, dockBtn);
+  left.append(dockWrap, el('div', { class: 'row steer-row' }, [steerL, steerR]));
   const slider = el('div', { class: 'throttle', 'data-control': 'throttle', role: 'slider', 'aria-label': 'Throttle' }, [el('div', { class: 'fill' }), el('div', { class: 'knob' }), el('span', { class: 'pct', text: '0%' })]);
   slider.addEventListener('pointerdown', (e) => {
     e.preventDefault(); e.stopPropagation();
