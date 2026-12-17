@@ -27,7 +27,7 @@ await page.waitForFunction(() => window.__OF.state.screen === 'flight', null, { 
 await sleep(1500);
 const A = () => page.evaluate(() => { const a = window.__OF.audio; const s = window.__OF.state.sim; const v = s && s.vessels[s.active];
   return { state: a.ctx && a.ctx.state, loaded: a.loaded, errors: a.errors, level: +a.level().toFixed(4), ev: a.stats.events.slice(-8), booms: a.stats.booms || 0, far: +(a.stats.far || 0).toFixed(2), maxDesc: a.stats.maxDesc || 0, pk: +(a.stats.peak || 0).toFixed(3), nan: a.stats.nan || 0, jump: +(a.stats.jump || 0).toFixed(3), alt: v ? Math.round(Math.hypot(v.x, v.y) - s.system[v.soi].radius) : null, n: s ? s.vessels.length : 0 }; });
-const peak = async (ms) => { let m = 0, last; const t = Date.now(); while (Date.now() - t < ms) { last = await A(); m = Math.max(m, last.level); await sleep(100); } return { ...last, peak: +m.toFixed(4) }; };
+const peak = async (ms) => { await page.evaluate(() => { window.__OF.audio.stats.peak = 0; }); let m = 0, last; const t = Date.now(); while (Date.now() - t < ms) { last = await A(); m = Math.max(m, last.level); await sleep(100); } return { ...last, peak: +m.toFixed(4) }; };
 const res = { dev, id, preGesture: pre.ctx, afterFirstTap: unlocked };
 res.padQuiet = await peak(800);
 await press('auto'); await press('throttle-max');
@@ -49,6 +49,19 @@ await page.screenshot({ path: OUT + '/' + dev + '-' + id + '-vacuum.png' });
 t0 = Date.now();
 while (Date.now() - t0 < 15000) { const a = await A(); maxFar = Math.max(maxFar, a.far); if (a.booms > 0 && maxFar > 0) break; await sleep(300); }
 res.boosterReturn = { ...(await A()), maxFarLandingBurn: maxFar };
+if (process.env.RETURN) {
+  t0 = Date.now(); while (Date.now() - t0 < 60000 && !(await page.$('[data-action="return"]'))) await sleep(500);
+  res.returnBtn = await press('return');
+  for (const w of [1, 1, 1]) await press('warp-up');
+  await page.evaluate(() => { window.__OF.audio.stats.peak = 0; window.__OF.audio.stats.air = 0; });
+  let maxLvl = 0, landed = false; t0 = Date.now();
+  while (Date.now() - t0 < 420000) { const a = await A(); maxLvl = Math.max(maxLvl, a.level);
+    const st = await page.evaluate(() => { const s = window.__OF.state.sim; const v = s.vessels[s.active]; return { landed: !!(v.landed || v.caught), exploded: !!v.exploded, air: window.__OF.audio.stats.air || 0 }; });
+    if (st.landed || st.exploded) { landed = st; await sleep(2500); break; } await sleep(400); }
+  const a = await A();
+  res.reentryLanding = { landed, maxAirLayer: +(await page.evaluate(() => window.__OF.audio.stats.air || 0)).toFixed(2), maxRms: +maxLvl.toFixed(3), pk: a.pk, nan: a.nan, ev: a.ev };
+  await page.screenshot({ path: OUT + '/' + dev + '-' + id + '-landed.png' });
+}
 await page.evaluate(() => { window.__OF.state.save.settings.sound = false; window.__OF.audio.applySettings(); });
 await sleep(1200);
 res.muted = await peak(1000);

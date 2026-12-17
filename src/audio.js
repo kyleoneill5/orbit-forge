@@ -66,17 +66,23 @@ export class AudioBus {
       this.ctx = ctx;
       // Master: gain -> glue compressor -> brick-wall soft limiter -> -3 dB headroom trim -> out.
       this.master = ctx.createGain();
-      this.master.gain.value = this.on ? 0.7 * (this.settings.sfx ?? 0.85) : 0;
+      this.master.gain.value = this.on ? this.masterLevel() : 0;
+      // Glue compressor (gentle), then a fast limiter, then a soft-knee waveshaper ceiling at 0.94 (-0.5 dBFS):
+      // loud on phone speakers, but the output can never exceed the ceiling, so nothing clips.
       this.comp = ctx.createDynamicsCompressor();
-      this.comp.threshold.value = -20; this.comp.knee.value = 12; this.comp.ratio.value = 3.5;
-      this.comp.attack.value = 0.008; this.comp.release.value = 0.3;
+      this.comp.threshold.value = -14; this.comp.knee.value = 10; this.comp.ratio.value = 2.5;
+      this.comp.attack.value = 0.01; this.comp.release.value = 0.25;
       this.limiter = ctx.createDynamicsCompressor();
-      this.limiter.threshold.value = -4; this.limiter.knee.value = 2; this.limiter.ratio.value = 20;
-      this.limiter.attack.value = 0.002; this.limiter.release.value = 0.12;
-      this.trim = ctx.createGain(); this.trim.gain.value = 0.708; // -3 dB
+      this.limiter.threshold.value = -2; this.limiter.knee.value = 1; this.limiter.ratio.value = 20;
+      this.limiter.attack.value = 0.001; this.limiter.release.value = 0.1;
+      this.makeup = ctx.createGain(); this.makeup.gain.value = 1.35;
+      this.trim = ctx.createWaveShaper();
+      const N = 4097, curve = new Float32Array(N), K = 0.8, C = 0.94;
+      for (let i = 0; i < N; i++) { const x = (i / (N - 1)) * 2 - 1, a = Math.abs(x); const y = a <= K ? a : K + (C - K) * Math.tanh((a - K) / (C - K)); curve[i] = Math.sign(x) * y; }
+      this.trim.curve = curve; this.trim.oversample = '4x';
       this.analyser = ctx.createAnalyser();
       this.analyser.fftSize = 2048;
-      this.master.connect(this.comp); this.comp.connect(this.limiter); this.limiter.connect(this.trim);
+      this.master.connect(this.comp); this.comp.connect(this.limiter); this.limiter.connect(this.makeup); this.makeup.connect(this.trim);
       this.trim.connect(this.analyser); this.analyser.connect(ctx.destination);
       const white = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const wd = white.getChannelData(0);
@@ -130,8 +136,10 @@ export class AudioBus {
     if (!this.master) return;
     const t = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(t);
-    this.master.gain.setTargetAtTime(this.on ? 0.7 * (this.settings.sfx ?? 0.85) : 0, t, 0.06);
+    this.master.gain.setTargetAtTime(this.on ? this.masterLevel() : 0, t, 0.06);
   }
+
+  masterLevel() { return 1.15 * Math.min(1, (this.settings.sfx ?? 0.85) / 0.85); }
 
   ready() { return !!(this.ctx && this.ctx.state === 'running' && this.started); }
 
@@ -251,6 +259,7 @@ export class AudioBus {
       const heat = v.heatFrac || 0;
       const k = Math.min(1, q / 35000 + heat * 0.6) * (firing ? 0.35 : 1);
       air.g.gain.setTargetAtTime(k * 0.8, t, 0.3);
+      this.stats.air = Math.max(this.stats.air || 0, k);
       air.f.frequency.setTargetAtTime(350 + 1800 * Math.min(1, q / 60000), t, 0.4);
       air.src.playbackRate.setTargetAtTime(0.94, t, 0.5);
     }

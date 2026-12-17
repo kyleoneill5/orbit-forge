@@ -132,7 +132,7 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
 .hud-left .row { display: flex; gap: 10px; }
 .dock-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .dock-wrap .dock { transform-origin: bottom left; transition: opacity 0.18s ease, transform 0.18s ease, max-height 0.22s ease; max-height: 60vh; }
-.dock-wrap.closed .dock { opacity: 0; transform: scale(0.92) translateY(6px); max-height: 0; padding: 0; border-width: 0; pointer-events: none; overflow: hidden; }
+.dock-wrap.closed .dock { opacity: 0; transform: scale(0.92) translateY(6px); max-height: 0 !important; min-height: 0; height: 0; padding: 0; border-width: 0; pointer-events: none; overflow: hidden; }
 .dock-toggle { order: 2; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 12px; border-radius: 15px; color: var(--ink);
   background: rgba(8, 11, 16, 0.55); border: 1px solid rgba(255, 255, 255, 0.12); font: 600 11.5px/1 inherit; letter-spacing: 0.04em; cursor: pointer;
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); touch-action: manipulation; }
