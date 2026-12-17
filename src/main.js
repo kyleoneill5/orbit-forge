@@ -64,6 +64,49 @@ function btn(label, action, fn, cls = '') {
   b.addEventListener('click', (e) => { e.stopPropagation(); fn(e); });
   return b;
 }
+// Icon set for the flight HUD (24x24 stroke glyphs). Buttons carry aria-label + title, never visible words.
+const IC = {
+  sas: 'M12 4v3M12 17v3M4 12h3M17 12h3M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z',
+  auto: 'M4 20C7 12 12 7 20 4M14 4h6v6',
+  gear: 'M12 3v8M12 11l-6 8M12 11l6 8M3 19h5M16 19h5',
+  engines: 'M5 4h5l1 7H4zM14 4h5l1 7h-7zM7.5 14v3M16.5 14v3',
+  switch: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4',
+  land: 'M12 3v11M7 9.5l5 5 5-5M4 20h16',
+  sail: 'M6 19L12 4l6 15zM12 4v15',
+  release: 'M12 3v7a4 4 0 1 0 4 4',
+  chute: 'M3 11a9 7 0 0 1 18 0zM3 11l9 9 9-9M12 11v9',
+  abort: 'M12 3l10 17H2zM12 9v5M12 17h.01',
+  nose: 'M12 3l6 8H6zM6 11v9M18 11v9',
+  trunk: 'M6 3h12v8H6zM12 13v7M8.5 16.5L12 20l3.5-3.5',
+  return: 'M3 11l9-8 9 8M5.5 9v11h13V9M10 20v-5h4v5',
+  rcs: 'M12 8v8M8 12h8M3 12h2M19 12h2M12 3v2M12 19v2',
+  map: 'M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10zM2 12c0-2.5 4.5-4 10-4s10 1.5 10 4-4.5 4-10 4-10-1.5-10-4z',
+  'warp-down': 'M18 6l-6 6 6 6M11 6l-6 6 6 6',
+  'warp-up': 'M6 6l6 6-6 6M13 6l6 6-6 6',
+  'zoom-out': 'M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM15 15l5 5M7 10h6',
+  'zoom-in': 'M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM15 15l5 5M7 10h6M10 7v6',
+  pause: 'M8 5v14M16 5v14',
+  dock: 'M4 7h16M4 12h16M4 17h16',
+  max: 'M6 13l6-6 6 6M6 19l6-6 6 6',
+  cut: 'M6 6l12 12M18 6L6 18',
+  stage: 'M8 3h8v6H8zM8 15h8v6H8zM3 12h4M17 12h4M10 12h4',
+  alt: 'M12 20V5M7 10l5-5 5 5M5 20h14',
+  spd: 'M4 17a8 8 0 1 1 16 0M12 17l4-5',
+  vert: 'M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4',
+  ap: 'M3 13c0-3 4-6 9-6s9 3 9 6-4 6-9 6-9-3-9-6zM12 4.5h.01',
+  pe: 'M3 11c0-3 4-6 9-6s9 3 9 6-4 6-9 6-9-3-9-6zM12 20.5h.01',
+  thr: 'M12 3c3 4 5 6 5 10a5 5 0 0 1-10 0c0-3 2-4 2-7 2 2 3 3 3 5',
+  fuel: 'M12 3l5 8a5 5 0 1 1-10 0z',
+  g: 'M7 9h10l2 11H5zM9.5 9a2.5 2.5 0 1 1 5 0',
+  shield: 'M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z',
+  heat: 'M10 4a2 2 0 1 1 4 0v9a4 4 0 1 1-4 0zM12 9v6',
+};
+function ico(k) { return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="' + (IC[k] || IC.dock) + '"/></svg>'; }
+function ibtn(icon, action, title, fn, cls = '') {
+  const b = el('button', { class: 'btn ic ' + cls, 'data-action': action, type: 'button', 'aria-label': title, title, html: ico(icon) });
+  b.addEventListener('click', (e) => { e.stopPropagation(); fn(e); });
+  return b;
+}
 function haptic() { try { navigator.vibrate?.(8); } catch { /* none */ } }
 
 // ——————————————————— Title ———————————————————
@@ -504,10 +547,10 @@ function buildHud() {
   ui.innerHTML = '';
   const top = el('div', { class: 'hud-top', id: 'telemetry' });
   const right = el('div', { class: 'hud-tr' }, [
-    btn('Map', 'map', toggleMap),
-    el('div', { class: 'warp' }, [btn('−', 'warp-down', () => cmd('warp-'), 'sq'), el('b', { id: 'warp', text: '1×' }), btn('+', 'warp-up', () => cmd('warp+'), 'sq')]),
-    el('div', { class: 'warp' }, [btn('−', 'zoom-out', () => zoomBy(1.35), 'sq'), el('b', { text: 'Zoom' }), btn('+', 'zoom-in', () => zoomBy(1 / 1.35), 'sq')]),
-    btn('II', 'pause', showPause, 'sq'),
+    ibtn('map', 'map', 'Map', toggleMap),
+    el('div', { class: 'warp' }, [ibtn('warp-down', 'warp-down', 'Slower time warp', () => cmd('warp-')), el('b', { id: 'warp', text: '1×' }), ibtn('warp-up', 'warp-up', 'Faster time warp', () => cmd('warp+'))]),
+    el('div', { class: 'warp' }, [ibtn('zoom-out', 'zoom-out', 'Zoom out', () => zoomBy(1.35)), ibtn('zoom-in', 'zoom-in', 'Zoom in', () => zoomBy(1 / 1.35))]),
+    ibtn('pause', 'pause', 'Pause', showPause),
   ]);
   const left = el('div', { class: 'hud-left' });
   const steerL = el('button', { class: 'steer', type: 'button', 'data-action': 'steer-left', 'aria-label': 'Rotate left', html: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
@@ -516,11 +559,11 @@ function buildHud() {
   hold(steerR, () => { state.steerTouch = -1; state.steerLatch = -1; if (state.auto) setAuto(false); }, () => { state.steerTouch = 0; });
   // Left dock: labelled sections (Flight, Staging, Return / land) above the thumb steering arrows.
   // Section bodies are filled by updateHud; empty sections hide themselves.
-  const sec = (id, label) => el('section', { class: 'dock-sec', 'data-sec': id }, [el('h6', { text: label }), el('div', { class: 'dock-body', id: 'sec-' + id })]);
+  const sec = (id, label) => el('section', { class: 'dock-sec', 'data-sec': id, 'aria-label': label }, [el('div', { class: 'dock-body', id: 'sec-' + id })]);
   // The dock is compact and collapsible (one tap on the Controls pill); the choice is remembered.
   const dock = el('div', { class: 'dock' }, [sec('flight', 'Flight'), sec('staging', 'Staging'), sec('return', 'Return / land')]);
   const dockWrap = el('div', { class: 'dock-wrap' + (state.save.settings.dockClosed ? ' closed' : '') });
-  const dockBtn = el('button', { class: 'dock-toggle', type: 'button', 'data-action': 'dock-toggle', 'aria-expanded': String(!state.save.settings.dockClosed), html: '<span>Controls</span><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
+  const dockBtn = el('button', { class: 'dock-toggle', type: 'button', 'data-action': 'dock-toggle', 'aria-expanded': String(!state.save.settings.dockClosed), 'aria-label': 'Show or hide controls', title: 'Controls', html: ico('dock') });
   dockBtn.addEventListener('click', () => {
     const closed = !dockWrap.classList.contains('closed');
     dockWrap.classList.toggle('closed', closed);
@@ -545,10 +588,10 @@ function buildHud() {
     slider.addEventListener('pointercancel', end, { once: true });
   });
   const rightCol = el('div', { class: 'hud-right' }, [
-    el('div', { class: 'col' }, [btn('Max', 'throttle-max', () => setThrottle(1), 'pill'), btn('Cut', 'throttle-cut', () => setThrottle(0), 'pill')]),
+    el('div', { class: 'col' }, [ibtn('max', 'throttle-max', 'Full throttle', () => setThrottle(1)), ibtn('cut', 'throttle-cut', 'Cut throttle', () => setThrottle(0))]),
     slider,
   ]);
-  const stage = btn('Stage', 'stage', () => { cmd('stage'); haptic(); }, 'stage');
+  const stage = ibtn('stage', 'stage', 'Stage', () => { cmd('stage'); haptic(); }, 'stage');
   const toastEl = el('div', { class: 'toast', id: 'toast' });
   const hint = el('div', { class: 'hint', id: 'hint', html: matchMedia('(pointer: coarse)').matches ? 'Slide the throttle up to lift off' : 'Throttle: <b>Shift</b>/<b>Ctrl</b> or <b>W</b>/<b>S</b> · Max <b>Z</b> · Steer <b>A</b>/<b>D</b> · Stage <b>Space</b> · Map <b>M</b>' });
   ui.append(top, right, left, rightCol, stage, toastEl, hint);
@@ -592,7 +635,8 @@ function toast(text) {
   toastTimer = setTimeout(() => t.classList.remove('on'), 2600);
 }
 
-function cell(v, k, cls = '') { return '<div class="' + cls + '"><b>' + v + '</b><span>' + k + '</span></div>'; }
+function cell(v, k, cls = '') { const name = k.replace(/<[^>]+>/g, ''); return '<div class="' + cls + '" title="' + name + '">' + ico(TELE_IC[cls.split(' ')[0]] || 'alt') + '<b>' + v + '</b></div>'; }
+const TELE_IC = { alt: 'alt', spd: 'spd', vert: 'vert', ap: 'ap', pe: 'pe', thr: 'thr', fuel: 'fuel', g: 'g', shield: 'shield', heat: 'heat' };
 
 function updateHud(force) {
   const sim = state.sim;
@@ -621,7 +665,7 @@ function updateHud(force) {
   tele.innerHTML = '<div class="tl-grp tl-main">'
     + cell(fmtDist(Math.max(0, shownAlt)), 'Altitude', 'alt')
     + cell(mph(r.speed) + '<i>mph</i>', scaled ? 'Speed <em title="Orbital speeds are scaled to this smaller planet">scaled</em>' : 'Speed', 'spd')
-    + cell((r.vrad >= 0 ? '▲ ' : '▼ ') + mph(r.vrad) + '<i>mph</i>', 'Vertical', 'vert')
+    + cell((r.vrad >= 0 ? '+' : '−') + mph(r.vrad) + '<i>mph</i>', 'Vertical speed', 'vert')
     + '</div><div class="tl-grp tl-orbit">' + cell(ap, 'Apoapsis', 'ap') + cell(pe, 'Periapsis', 'pe') + '</div>'
     + '<div class="tl-grp tl-veh">' + cell(Math.round((sim.input.throttle || 0) * 100) + '%', 'Throttle', 'thr')
     + cell(fuelPct + '%', 'Fuel', warnCls('fuel', fuelPct <= 5 && r.fuelMax > 0))
@@ -639,7 +683,7 @@ function updateHud(force) {
   const warp = document.getElementById('warp');
   if (warp) warp.textContent = sim.warp + '×';
   const sas = document.querySelector('[data-action="sas"]');
-  if (sas) { sas.innerHTML = 'SAS: ' + (state.auto ? 'auto' : sim.input.sas); sas.classList.toggle('on', sim.input.sas !== 'off'); }
+  if (sas) { sas.title = 'SAS: ' + (state.auto ? 'auto' : sim.input.sas); sas.classList.toggle('on', sim.input.sas !== 'off'); }
   const auto = document.querySelector('[data-action="auto"]');
   if (auto) auto.classList.toggle('on', state.auto);
   const mapB = document.querySelector('[data-action="map"]');
@@ -682,11 +726,15 @@ function updateHud(force) {
     const bodies = { flight: secF, staging: document.getElementById('sec-staging'), return: document.getElementById('sec-return') };
     for (const b of Object.values(bodies)) b.innerHTML = '';
     // Fixed flight controls first: SAS and the ascent autopilot.
-    secF.append(btn('SAS', 'sas', () => cmd('sas'), 'pill'), btn('Auto ascent', 'auto', () => setAuto(!state.auto), 'pill'));
-    for (const [id, label, fn] of wants) (bodies[GROUP[id] || 'flight']).append(btn(label, id, () => { fn(); updateHud(true); }, 'pill' + ((id === 'land' && state.recover) || (id === 'return' && state.returning) ? ' on' : '') + (id === 'abort' ? ' danger' : '')));
+    secF.append(ibtn('sas', 'sas', 'SAS', () => cmd('sas')), ibtn('auto', 'auto', 'Auto ascent', () => setAuto(!state.auto)));
+    for (const [id, label, fn] of wants) {
+      const b = ibtn(id, id, label, () => { fn(); updateHud(true); }, ((id === 'land' && state.recover) || (id === 'return' && state.returning) || (id === 'rcs' && sim.input.rcs) || (id === 'gear' && v.gear) ? 'on' : '') + (id === 'abort' ? ' danger' : ''));
+      if (id === 'engines' && r.bells != null) b.append(el('i', { class: 'badge', text: String(r.bells) }));
+      bodies[GROUP[id] || 'flight'].append(b);
+    }
     for (const b of Object.values(bodies)) b.parentElement.classList.toggle('empty', !b.children.length);
     const sasB = secF.querySelector('[data-action="sas"]');
-    if (sasB) { sasB.innerHTML = 'SAS: ' + (state.auto ? 'auto' : sim.input.sas); sasB.classList.toggle('on', sim.input.sas !== 'off'); }
+    if (sasB) { sasB.title = 'SAS: ' + (state.auto ? 'auto' : sim.input.sas); sasB.classList.toggle('on', sim.input.sas !== 'off'); }
     secF.querySelector('[data-action="auto"]')?.classList.toggle('on', state.auto);
   }
   // Notes and hints.
