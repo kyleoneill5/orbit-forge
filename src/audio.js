@@ -16,6 +16,20 @@ const FILES = {
   chute: 'chute.mp3', touchdown: 'touchdown.mp3', splash: 'splash.mp3',
 };
 const LOOPS = new Set(['f9-roar', 'fh-roar', 'starship-roar', 'saturn-roar', 'rumble']);
+// Loudness: master gain, post-compressor drive, and the brick-wall output ceiling (-0.5 dBFS).
+export const MASTER = 1.0;
+export const DRIVE = 1.0;
+export const CEIL = 0.94;
+/** Brick-wall soft-clip curve for a WaveShaper fed at half level: linear to 0.8, smooth knee, never above ceil. */
+export function brickwall(ceil = CEIL, n = 4096) {
+  const c = new Float32Array(n); const knee = 0.8; const room = ceil - knee;
+  for (let i = 0; i < n; i++) {
+    const x = ((i / (n - 1)) * 2 - 1) * 2; const a = Math.abs(x);
+    const y = a <= knee ? a : knee + room * Math.tanh((a - knee) / room);
+    c[i] = Math.sign(x) * Math.min(ceil, y);
+  }
+  return c;
+}
 const clampRate = (r) => Math.max(0.92, Math.min(1.08, r));
 // Engine sound profile per rocket: which real recording, pitch and weight.
 const PROFILES = {
@@ -64,19 +78,23 @@ export class AudioBus {
       if (!Ctx) return null;
       const ctx = new Ctx();
       this.ctx = ctx;
-      // Master: gain -> glue compressor -> brick-wall soft limiter -> -3 dB headroom trim -> out.
+      // Master: gain -> glue compressor -> drive -> fast limiter -> oversampled brick-wall soft clip
+      // (ceiling 0.94 = -0.5 dBFS) -> out. Clips are mastered hot (-9 LUFS), so this runs loud but clean.
       this.master = ctx.createGain();
-      this.master.gain.value = this.on ? 0.7 * (this.settings.sfx ?? 0.85) : 0;
+      this.master.gain.value = this.on ? MASTER * (this.settings.sfx ?? 0.85) : 0;
       this.comp = ctx.createDynamicsCompressor();
-      this.comp.threshold.value = -20; this.comp.knee.value = 12; this.comp.ratio.value = 3.5;
-      this.comp.attack.value = 0.008; this.comp.release.value = 0.3;
+      this.comp.threshold.value = -16; this.comp.knee.value = 10; this.comp.ratio.value = 2.5;
+      this.comp.attack.value = 0.01; this.comp.release.value = 0.25;
+      this.drive = ctx.createGain(); this.drive.gain.value = DRIVE;
       this.limiter = ctx.createDynamicsCompressor();
-      this.limiter.threshold.value = -4; this.limiter.knee.value = 2; this.limiter.ratio.value = 20;
-      this.limiter.attack.value = 0.002; this.limiter.release.value = 0.12;
-      this.trim = ctx.createGain(); this.trim.gain.value = 0.708; // -3 dB
+      this.limiter.threshold.value = -2; this.limiter.knee.value = 1; this.limiter.ratio.value = 20;
+      this.limiter.attack.value = 0.001; this.limiter.release.value = 0.1;
+      this.pre = ctx.createGain(); this.pre.gain.value = 0.5; // shaper input domain covers +6 dB of overs
+      this.ceiling = ctx.createWaveShaper(); this.ceiling.curve = brickwall(CEIL); this.ceiling.oversample = '4x';
+      this.trim = this.ceiling;
       this.analyser = ctx.createAnalyser();
       this.analyser.fftSize = 2048;
-      this.master.connect(this.comp); this.comp.connect(this.limiter); this.limiter.connect(this.trim);
+      this.master.connect(this.comp); this.comp.connect(this.drive); this.drive.connect(this.limiter); this.limiter.connect(this.pre); this.pre.connect(this.ceiling);
       this.trim.connect(this.analyser); this.analyser.connect(ctx.destination);
       const white = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const wd = white.getChannelData(0);
@@ -130,7 +148,7 @@ export class AudioBus {
     if (!this.master) return;
     const t = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(t);
-    this.master.gain.setTargetAtTime(this.on ? 0.7 * (this.settings.sfx ?? 0.85) : 0, t, 0.06);
+    this.master.gain.setTargetAtTime(this.on ? MASTER * (this.settings.sfx ?? 0.85) : 0, t, 0.06);
   }
 
   ready() { return !!(this.ctx && this.ctx.state === 'running' && this.started); }
