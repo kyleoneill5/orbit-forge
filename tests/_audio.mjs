@@ -26,7 +26,7 @@ if (await page.evaluate(() => window.__OF.state.screen) === 'builder') await pre
 await page.waitForFunction(() => window.__OF.state.screen === 'flight', null, { timeout: 10000 }).catch(() => {});
 await sleep(1500);
 const A = () => page.evaluate(() => { const a = window.__OF.audio; const s = window.__OF.state.sim; const v = s && s.vessels[s.active];
-  return { state: a.ctx && a.ctx.state, loaded: a.loaded, errors: a.errors, level: +a.level().toFixed(4), ev: a.stats.events.slice(-8), booms: a.stats.booms || 0, far: +(a.stats.far || 0).toFixed(2), maxDesc: a.stats.maxDesc || 0, alt: v ? Math.round(Math.hypot(v.x, v.y) - s.system[v.soi].radius) : null, n: s ? s.vessels.length : 0 }; });
+  return { state: a.ctx && a.ctx.state, loaded: a.loaded, errors: a.errors, level: +a.level().toFixed(4), ev: a.stats.events.slice(-8), booms: a.stats.booms || 0, far: +(a.stats.far || 0).toFixed(2), maxDesc: a.stats.maxDesc || 0, pk: +(a.stats.peak || 0).toFixed(3), nan: a.stats.nan || 0, jump: +(a.stats.jump || 0).toFixed(3), alt: v ? Math.round(Math.hypot(v.x, v.y) - s.system[v.soi].radius) : null, n: s ? s.vessels.length : 0 }; });
 const peak = async (ms) => { let m = 0, last; const t = Date.now(); while (Date.now() - t < ms) { last = await A(); m = Math.max(m, last.level); await sleep(100); } return { ...last, peak: +m.toFixed(4) }; };
 const res = { dev, id, preGesture: pre.ctx, afterFirstTap: unlocked };
 res.padQuiet = await peak(800);
@@ -41,13 +41,13 @@ res.staging = await peak(2500);
 res.staging.split = res.staging.n > n0;
 for (const w of [1, 1]) await press('warp-up');
 t0 = Date.now(); let maxFar = 0;
-while (Date.now() - t0 < 240000) { const a = await A(); maxFar = Math.max(maxFar, a.far); if (a.alt > 75000) break; await sleep(300); }
+while (Date.now() - t0 < 200000) { const a = await A(); maxFar = Math.max(maxFar, a.far); if (a.alt > 75000) break; await sleep(300); }
 await press('warp-down'); await press('warp-down');
 res.vacuum = await peak(2500);
 await page.screenshot({ path: OUT + '/' + dev + '-' + id + '-vacuum.png' });
 // Booster comes home in the background: wait for its boom / landing burn.
 t0 = Date.now();
-while (Date.now() - t0 < 150000) { const a = await A(); maxFar = Math.max(maxFar, a.far); if (a.booms > 0 && maxFar > 0) break; await sleep(300); }
+while (Date.now() - t0 < 15000) { const a = await A(); maxFar = Math.max(maxFar, a.far); if (a.booms > 0 && maxFar > 0) break; await sleep(300); }
 res.boosterReturn = { ...(await A()), maxFarLandingBurn: maxFar };
 await page.evaluate(() => { window.__OF.state.save.settings.sound = false; window.__OF.audio.applySettings(); });
 await sleep(1200);

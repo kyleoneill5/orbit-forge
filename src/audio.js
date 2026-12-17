@@ -12,16 +12,20 @@ const FILES = {
   'starship-roar': 'starship-roar.mp3', 'starship-liftoff': 'starship-liftoff.mp3',
   'saturn-roar': 'saturn-roar.mp3', 'saturn-liftoff': 'saturn-liftoff.mp3',
   'sonic-boom': 'sonic-boom.mp3', explosion: 'explosion.mp3',
+  rumble: 'rumble.mp3', 'rcs-puff': 'rcs-puff.mp3', 'stage-sep': 'stage-sep.mp3',
+  chute: 'chute.mp3', touchdown: 'touchdown.mp3', splash: 'splash.mp3',
 };
+const LOOPS = new Set(['f9-roar', 'fh-roar', 'starship-roar', 'saturn-roar', 'rumble']);
+const clampRate = (r) => Math.max(0.92, Math.min(1.08, r));
 // Engine sound profile per rocket: which real recording, pitch and weight.
 const PROFILES = {
-  f9: { roar: 'f9-roar', lift: 'f9-liftoff', rate: 1, gain: 0.8 },
-  heavy: { roar: 'fh-roar', lift: 'fh-liftoff', rate: 0.94, gain: 0.95 },
-  starship: { roar: 'starship-roar', lift: 'starship-liftoff', rate: 0.9, gain: 1 },
-  saturn: { roar: 'saturn-roar', lift: 'saturn-liftoff', rate: 0.88, gain: 1 },
-  hydrolox: { roar: 'saturn-roar', lift: 'saturn-liftoff', rate: 1.1, gain: 0.7 },
-  small: { roar: 'f9-roar', lift: 'f9-liftoff', rate: 1.25, gain: 0.55 },
-  ion: { roar: 'f9-roar', lift: null, rate: 2.2, gain: 0.08 },
+  f9: { roar: 'f9-roar', lift: 'f9-liftoff', rate: 1, gain: 0.8, rumble: 0.55 },
+  heavy: { roar: 'fh-roar', lift: 'fh-liftoff', rate: 0.98, gain: 0.9, rumble: 0.8 },
+  starship: { roar: 'starship-roar', lift: 'starship-liftoff', rate: 0.97, gain: 0.95, rumble: 1 },
+  saturn: { roar: 'saturn-roar', lift: 'saturn-liftoff', rate: 0.96, gain: 1, rumble: 0.9 },
+  hydrolox: { roar: 'saturn-roar', lift: 'saturn-liftoff', rate: 1.04, gain: 0.7, rumble: 0.5 },
+  small: { roar: 'f9-roar', lift: 'f9-liftoff', rate: 1.06, gain: 0.55, rumble: 0.3 },
+  ion: { roar: 'f9-roar', lift: null, rate: 1.08, gain: 0.05, rumble: 0.05 },
 };
 
 export function profileFor(blueprintId, plume, engines) {
@@ -60,13 +64,20 @@ export class AudioBus {
       if (!Ctx) return null;
       const ctx = new Ctx();
       this.ctx = ctx;
+      // Master: gain -> glue compressor -> brick-wall soft limiter -> -3 dB headroom trim -> out.
       this.master = ctx.createGain();
-      this.master.gain.value = this.on ? (this.settings.sfx ?? 0.85) : 0;
+      this.master.gain.value = this.on ? 0.7 * (this.settings.sfx ?? 0.85) : 0;
       this.comp = ctx.createDynamicsCompressor();
-      this.comp.threshold.value = -14; this.comp.ratio.value = 4;
+      this.comp.threshold.value = -20; this.comp.knee.value = 12; this.comp.ratio.value = 3.5;
+      this.comp.attack.value = 0.008; this.comp.release.value = 0.3;
+      this.limiter = ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -4; this.limiter.knee.value = 2; this.limiter.ratio.value = 20;
+      this.limiter.attack.value = 0.002; this.limiter.release.value = 0.12;
+      this.trim = ctx.createGain(); this.trim.gain.value = 0.708; // -3 dB
       this.analyser = ctx.createAnalyser();
-      this.analyser.fftSize = 1024;
-      this.master.connect(this.comp); this.comp.connect(this.analyser); this.analyser.connect(ctx.destination);
+      this.analyser.fftSize = 2048;
+      this.master.connect(this.comp); this.comp.connect(this.limiter); this.limiter.connect(this.trim);
+      this.trim.connect(this.analyser); this.analyser.connect(ctx.destination);
       const white = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const wd = white.getChannelData(0);
       for (let i = 0; i < wd.length; i++) wd[i] = Math.random() * 2 - 1;
@@ -80,9 +91,26 @@ export class AudioBus {
     for (const [k, f] of Object.entries(FILES)) {
       fetch(this.base + f).then((r) => { if (!r.ok) throw new Error(f + ' HTTP ' + r.status); return r.arrayBuffer(); })
         .then((ab) => new Promise((res, rej) => { const p = this.ctx.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); }))
-        .then((buf) => { this.buffers[k] = buf; this.loaded++; })
+        .then((buf) => { this.buffers[k] = LOOPS.has(k) ? this.prepLoop(buf) : buf; this.loaded++; })
         .catch((e) => { this.errors.push(f + ': ' + (e && e.message || e)); });
     }
+  }
+
+  /** Loops: drop any decoder padding and blend the last 40 ms into the start so the wrap is seamless. */
+  prepLoop(buf) {
+    const ch = buf.numberOfChannels; const n = buf.length;
+    let a = 0, b = n - 1;
+    const loud = (i) => { for (let c = 0; c < ch; c++) if (Math.abs(buf.getChannelData(c)[i]) > 1e-3) return true; return false; };
+    while (a < n / 4 && !loud(a)) a++;
+    while (b > n * 0.75 && !loud(b)) b--;
+    const len = b - a + 1; const xf = Math.min(Math.floor(buf.sampleRate * 0.04), len >> 3);
+    const out = this.ctx.createBuffer(ch, len - xf, buf.sampleRate);
+    for (let c = 0; c < ch; c++) {
+      const src = buf.getChannelData(c).subarray(a, b + 1); const dst = out.getChannelData(c);
+      dst.set(src.subarray(0, len - xf));
+      for (let i = 0; i < xf; i++) { const t = (i / xf) * Math.PI / 2; dst[i] = src[i] * Math.sin(t) + src[len - xf + i] * Math.cos(t); }
+    }
+    return out;
   }
 
   /** Call from any user gesture: creates or resumes the context (iOS needs a gesture). */
@@ -102,7 +130,7 @@ export class AudioBus {
     if (!this.master) return;
     const t = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(t);
-    this.master.gain.setTargetAtTime(this.on ? (this.settings.sfx ?? 0.85) : 0, t, 0.05);
+    this.master.gain.setTargetAtTime(this.on ? 0.7 * (this.settings.sfx ?? 0.85) : 0, t, 0.06);
   }
 
   ready() { return !!(this.ctx && this.ctx.state === 'running' && this.started); }
@@ -112,7 +140,10 @@ export class AudioBus {
     if (!this.analyser) return 0;
     const a = new Float32Array(this.analyser.fftSize);
     this.analyser.getFloatTimeDomainData(a);
-    let s = 0; for (const x of a) s += x * x;
+    let s = 0, pk = 0, jump = 0;
+    for (let i = 0; i < a.length; i++) { const x = a[i]; if (!Number.isFinite(x)) { this.stats.nan = (this.stats.nan || 0) + 1; continue; } s += x * x; pk = Math.max(pk, Math.abs(x)); if (i) jump = Math.max(jump, Math.abs(x - a[i - 1])); }
+    this.stats.peak = Math.max(this.stats.peak || 0, pk);
+    this.stats.jump = Math.max(this.stats.jump || 0, jump);
     return Math.sqrt(s / a.length);
   }
 
@@ -124,13 +155,13 @@ export class AudioBus {
     const ctx = this.ctx;
     const old = this.layers[name];
     const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-    const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = 800;
+    const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = 800; f.Q.value = 0.5;
     const g = ctx.createGain(); g.gain.value = 0;
     src.connect(f); f.connect(g); g.connect(this.master);
     src.start(0, Math.random() * Math.max(0, buf.duration - 0.5));
     const L = { key: bufKey, src, f, g };
     this.layers[name] = L;
-    if (old) { try { old.g.gain.setTargetAtTime(0, ctx.currentTime, 0.15); old.src.stop(ctx.currentTime + 1); } catch {} }
+    if (old) { try { old.g.gain.setTargetAtTime(0, ctx.currentTime, 0.25); old.src.stop(ctx.currentTime + 1.5); } catch {} }
     return L;
   }
 
@@ -140,25 +171,26 @@ export class AudioBus {
     let src;
     if (key === 'noise') { src = ctx.createBufferSource(); src.buffer = this.white; }
     else { const b = this.buffers[key]; if (!b) return; src = ctx.createBufferSource(); src.buffer = b; }
-    src.playbackRate.value = opts.rate || 1;
+    src.playbackRate.value = clampRate(opts.rate || 1);
     const f = ctx.createBiquadFilter(); f.type = opts.type || 'lowpass'; f.frequency.value = opts.freq || 18000; f.Q.value = opts.q || 0.7;
     const g = ctx.createGain();
     const dur = opts.dur || (src.buffer.duration / (opts.rate || 1));
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t + (opts.attack || 0.01));
-    g.gain.setTargetAtTime(0.0001, t + Math.max(0.02, dur - (opts.release || 0.3)), (opts.release || 0.3) / 3);
+    g.gain.setValueAtTime(0, t);
+    g.gain.setTargetAtTime(gain, t, (opts.attack || 0.004) / 3);
+    g.gain.setTargetAtTime(0, t + Math.max(0.02, dur - (opts.release || 0.3)), (opts.release || 0.3) / 4);
     src.connect(f); f.connect(g); g.connect(this.master);
     src.start(t, opts.offset || 0); src.stop(t + dur + 0.5);
     this.stats.events.push(opts.label || key);
     if (this.stats.events.length > 40) this.stats.events.shift();
   }
 
-  // Short synthesized transients for mechanical events (no clean public-domain recordings of these exist).
-  clunk(gain = 0.6) { this.shot('noise', gain, { freq: 220, dur: 0.35, release: 0.25, label: 'clunk' }); this.shot('noise', gain * 0.5, { type: 'bandpass', freq: 1800, q: 1.2, dur: 0.08, release: 0.05, label: 'clunk-hi' }); }
-  puff(gain = 0.12) { this.shot('noise', gain, { type: 'bandpass', freq: 3200, q: 0.8, dur: 0.09, release: 0.06, label: 'rcs' }); }
-  pop(gain = 0.5) { this.shot('noise', gain, { type: 'bandpass', freq: 600, q: 0.9, dur: 0.5, attack: 0.005, release: 0.4, label: 'chute' }); }
-  splash(gain = 0.7) { this.shot('noise', gain, { freq: 900, dur: 1.8, attack: 0.02, release: 1.4, label: 'splash' }); }
-  thump(gain = 0.7) { this.shot('noise', gain, { freq: 140, dur: 0.6, attack: 0.005, release: 0.45, label: 'touchdown' }); }
+  // Mechanical one-shots: short clips shaped from the real recordings (public/audio), no synthesized noise.
+  clunk(gain = 0.6) { this.shot('stage-sep', gain, { label: 'stage-sep', release: 0.4 }); }
+  puff(gain = 0.25) { this.shot('rcs-puff', gain, { rate: 0.96 + Math.random() * 0.08, label: 'rcs', release: 0.1 }); }
+  pop(gain = 0.6) { this.shot('chute', gain, { label: 'chute', release: 0.5 }); }
+  splash(gain = 0.8) { this.shot('splash', gain, { label: 'splash', release: 0.8 }); }
+  thump(gain = 0.8) { this.shot('touchdown', gain, { label: 'touchdown', release: 0.4 }); }
+  gearClunk(gain = 0.35) { this.shot('stage-sep', gain, { freq: 900, rate: 1.06, label: 'gear', release: 0.3 }); }
 
   /** Called every frame with the game state. */
   tick(state, dt) {
@@ -168,7 +200,7 @@ export class AudioBus {
     const v = flying ? sim.vessels[sim.active] : null;
     const t = this.ctx.currentTime;
     if (!v || !this.on) {
-      for (const L of Object.values(this.layers)) L.g.gain.setTargetAtTime(0, t, 0.12);
+      for (const L of Object.values(this.layers)) L.g.gain.setTargetAtTime(0, t, 0.15);
       this.prev = v ? this.snapshot(sim, v) : null;
       return;
     }
@@ -189,23 +221,38 @@ export class AudioBus {
     const prof = PROFILES[profileFor(bp, plume, n)];
     const firing = n > 0 && lvl > 0.01;
     const loud = firing ? prof.gain * (0.35 + 0.65 * lvl) * Math.min(1.3, 0.55 + Math.log10(1 + n) * 0.45) : 0;
+    // Three engine layers, crossfaded by air density (no heavy pitch shifting):
+    //  crackle = this rocket's own recording, bright at the pad, closing down with altitude;
+    //  rumble  = deep heavy-lift pad rumble under every engine;  hull = the same rumble, muffled, in vacuum.
+    const sd = Math.sqrt(dens);
+    const rate = clampRate(prof.rate * (0.98 + 0.04 * lvl));
     const roar = this.layer('roar', prof.roar);
-    const air = this.layer('air', prof.roar, 'lowpass');
     if (roar) {
-      // Air: full-band crackle at the pad; vacuum: muffled hull rumble, never silent.
-      const g = loud * (0.22 + 0.78 * Math.sqrt(dens));
-      roar.g.gain.setTargetAtTime(g, t, 0.08);
-      roar.f.frequency.setTargetAtTime(dens > 0.001 ? 500 + 11000 * Math.sqrt(dens) : 260, t, 0.15);
-      roar.src.playbackRate.setTargetAtTime(prof.rate * (0.92 + 0.1 * lvl), t, 0.2);
+      roar.g.gain.setTargetAtTime(loud * (0.08 + 0.92 * sd), t, 0.12);
+      roar.f.frequency.setTargetAtTime(900 + 15000 * sd, t, 0.3);
+      roar.src.playbackRate.setTargetAtTime(rate, t, 0.4);
     }
-    if (air) { // re-entry plasma / wind: dynamic pressure, pitched-down real roar through a sweeping band
+    const rum = this.layer('rumble', 'rumble');
+    if (rum) {
+      rum.g.gain.setTargetAtTime(loud * prof.rumble * (0.35 + 0.5 * sd), t, 0.15);
+      rum.f.frequency.setTargetAtTime(160 + 160 * sd, t, 0.3);
+      rum.src.playbackRate.setTargetAtTime(rate, t, 0.4);
+    }
+    const hull = this.layer('hull', prof.roar);
+    if (hull) { // vacuum: structure-borne hull rumble, never silent while engines fire
+      hull.g.gain.setTargetAtTime(loud * 0.55 * (1 - sd), t, 0.2);
+      hull.f.frequency.setTargetAtTime(220, t, 0.3);
+      hull.src.playbackRate.setTargetAtTime(clampRate(rate * 0.96), t, 0.4);
+    }
+    const air = this.layer('air', 'saturn-roar', 'bandpass');
+    if (air) { // re-entry plasma / wind roar from dynamic pressure and heating
       const spd = Math.hypot(v.vx, v.vy);
       const q = 0.5 * atm.rho * spd * spd;
       const heat = v.heatFrac || 0;
-      const k = Math.min(1, q / 35000 + heat * 0.6) * (firing ? 0.4 : 1);
-      air.g.gain.setTargetAtTime(k * 0.7, t, 0.2);
-      air.f.frequency.setTargetAtTime(300 + 2500 * Math.min(1, q / 60000), t, 0.25);
-      air.src.playbackRate.setTargetAtTime(0.55, t, 0.3);
+      const k = Math.min(1, q / 35000 + heat * 0.6) * (firing ? 0.35 : 1);
+      air.g.gain.setTargetAtTime(k * 0.8, t, 0.3);
+      air.f.frequency.setTargetAtTime(350 + 1800 * Math.min(1, q / 60000), t, 0.4);
+      air.src.playbackRate.setTargetAtTime(0.94, t, 0.5);
     }
     this.level_ = loud;
     // Recovering boosters: their entry and landing burns heard as a distant roar.
@@ -219,15 +266,15 @@ export class AudioBus {
       if (ob) far = Math.max(far, Math.min(1, 0.4 + ob * 0.15) * (oa < 20000 ? 1 : 0.5));
     }
     const fl = this.layer('far', 'f9-roar');
-    if (fl) { fl.g.gain.setTargetAtTime(far * 0.45, t, 0.15); fl.f.frequency.setTargetAtTime(1400, t, 0.2); fl.src.playbackRate.setTargetAtTime(0.9, t, 0.3); }
+    if (fl) { fl.g.gain.setTargetAtTime(far * 0.45, t, 0.25); fl.f.frequency.setTargetAtTime(1600, t, 0.3); fl.src.playbackRate.setTargetAtTime(0.98, t, 0.4); }
     this.stats.far = far;
     // Events.
     const now = this.snapshot(sim, v);
     const p = this.prev;
     if (p && p.id === now.id) {
-      if (!p.firing && firing && alt < 300 && prof.lift) this.shot(prof.lift, 0.9 * prof.gain, { rate: prof.rate, release: 2, label: 'liftoff' });
-      else if (!p.firing && firing && p.vessels < now.vessels) this.shot(prof.lift || prof.roar, 0.45, { rate: prof.rate * 1.05, dur: 2.5, freq: dens > 0.01 ? 6000 : 900, release: 1.5, label: 'ignition-surge' });
-      if (now.gear !== p.gear) this.clunk(0.35);
+      if (!p.firing && firing && alt < 300 && prof.lift) this.shot(prof.lift, 0.85 * prof.gain, { rate: prof.rate, release: 3, label: 'liftoff' });
+      else if (!p.firing && firing && p.vessels < now.vessels) this.shot(prof.lift || prof.roar, 0.45, { rate: prof.rate, dur: 2.5, freq: dens > 0.01 ? 8000 : 1200, release: 1.5, label: 'ignition-surge' });
+      if (now.gear !== p.gear) this.gearClunk(0.35);
       if (now.chute && !p.chute) this.pop(0.55);
       if (now.exploded && !p.exploded) this.shot('explosion', 1, { label: 'explosion' });
       if ((now.landed || now.caught) && !(p.landed || p.caught) && !now.exploded) { if (v.splashed) this.splash(); else this.thump(); }
@@ -240,7 +287,7 @@ export class AudioBus {
     // RCS puffs while steering with RCS on and main engines quiet or in vacuum.
     this.rcsT -= dt;
     const stick = Math.abs(sim.input.stickX || 0) + Math.abs(sim.input.stickY || 0) + (state.steerTouch ? 1 : 0);
-    if (sim.input.rcs && stick > 0.1 && (!firing || dens < 0.02) && this.rcsT <= 0) { this.puff(0.14); this.rcsT = 0.14 + Math.random() * 0.08; }
+    if (sim.input.rcs && stick > 0.1 && (!firing || dens < 0.02) && this.rcsT <= 0) { this.puff(0.25); this.rcsT = 0.14 + Math.random() * 0.08; }
     // Sonic booms: any recovering booster or the active craft dropping through Mach 1 low in the air.
     for (const o of sim.vessels) {
       if (this.booms.has(o) || o.exploded) continue;
