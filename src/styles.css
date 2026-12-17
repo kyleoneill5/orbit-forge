@@ -223,3 +223,89 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
   .throttle { height: 170px; }
   .btn.stage { width: 76px; height: 76px; right: calc(var(--safe-r) + 150px); }
 }
+
+/* ——— Icon HUD (v19): icon-only controls, slim single-row telemetry, narrow edge rail ——— */
+.ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.btn.ic { width: 38px; height: 38px; min-height: 0; padding: 0; border-radius: 11px; display: grid; place-items: center; position: relative; }
+.btn.ic .badge { position: absolute; right: 2px; bottom: 1px; font-style: normal; font-size: 9px; font-weight: 700; line-height: 1; color: var(--ink); opacity: 0.85; font-variant-numeric: tabular-nums; }
+.btn.ic.danger { color: #fff; background: rgba(200, 40, 32, 0.85); border-color: #ff6a5a; }
+
+/* Top: one slim strip. */
+.hud-top { top: calc(var(--safe-t) + 6px); left: calc(var(--safe-l) + 8px); height: 30px; align-items: center; border-radius: 9px; padding: 0 4px; flex-wrap: nowrap; overflow: hidden;
+  max-width: calc(100vw - var(--safe-l) - var(--safe-r) - 300px); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.3); }
+.hud-top .tl-grp { gap: 10px; padding: 0 8px; height: 100%; align-items: center; }
+.hud-top .tl-grp > div, .hud-top .tl-main > div { min-width: 0; display: flex; align-items: center; gap: 4px; }
+.hud-top .ic { width: 12px; height: 12px; stroke-width: 2.2; color: var(--dim); flex: none; }
+.hud-top b, .hud-top .tl-main b { display: inline; font-size: 12.5px; font-weight: 650; }
+.hud-top b i { font-size: 9px; margin-left: 2px; }
+.hud-top span { display: none; }
+.hud-top .ap .ic { color: #8fd0ff; } .hud-top .pe .ic { color: #ffc98f; } .hud-top .warn .ic { color: #ff7a5c; }
+.hud-tr { top: calc(var(--safe-t) + 6px); right: calc(var(--safe-r) + 8px); gap: 4px; }
+.hud-tr .btn.ic { width: 30px; height: 30px; border-radius: 9px; }
+.hud-tr .btn.ic .ic { width: 16px; height: 16px; }
+.warp { gap: 0; border-radius: 9px; height: 30px; }
+.warp .btn.ic { background: transparent; border-color: transparent; }
+.warp b { min-width: 26px; font-size: 11.5px; }
+
+/* Left: narrow icon rail tucked to the edge. */
+.hud-left { left: calc(var(--safe-l) + 6px); bottom: calc(var(--safe-b) + 8px); gap: 6px; }
+.dock { padding: 3px; gap: 0; max-width: none; border-radius: 13px; }
+.dock-sec { gap: 0; }
+.dock-sec + .dock-sec { border-top: 1px solid rgba(255, 255, 255, 0.10); padding-top: 3px; margin-top: 3px; }
+.dock-body { flex-direction: column; flex-wrap: nowrap; gap: 3px; }
+.dock-body .btn.ic { width: 38px; height: 38px; background: transparent; border-color: transparent; }
+.dock-body .btn.ic.on { background: rgba(61, 220, 151, 0.2); border-color: rgba(61, 220, 151, 0.7); color: #d4ffe9; }
+.dock-wrap { gap: 5px; }
+.dock-wrap.closed .dock { display: none; }
+.dock-toggle { width: 30px; height: 30px; padding: 0; border-radius: 9px; justify-content: center; gap: 0; }
+.dock-toggle .ic { width: 16px; height: 16px; }
+.steer { width: 50px; height: 50px; border-radius: 14px; }
+.steer svg { width: 24px; height: 24px; }
+.hud-left .row { gap: 6px; }
+
+/* Right: slim throttle, icon Max/Cut, compact stage. */
+.hud-right { right: calc(var(--safe-r) + 8px); bottom: calc(var(--safe-b) + 8px); gap: 6px; }
+.hud-right .col { gap: 6px; }
+.hud-right .btn.ic { width: 36px; height: 36px; border-radius: 50%; }
+.throttle { width: 44px; height: 180px; border-radius: 13px; }
+.throttle .knob { left: 4px; right: 4px; height: 20px; border-radius: 7px; }
+.throttle .pct { font-size: 11px; top: 6px; }
+.btn.stage { width: 64px; height: 64px; right: calc(var(--safe-r) + 104px); bottom: calc(var(--safe-b) + 8px); }
+.btn.stage .ic { width: 30px; height: 30px; stroke-width: 2.2; }
+.toast { top: calc(var(--safe-t) + 46px); font-size: 13px; padding: 7px 12px; }
+
+@media (max-width: 720px) {
+  .hud-top { right: calc(var(--safe-r) + 8px); max-width: none; height: 28px; flex-wrap: nowrap; }
+  .hud-top .tl-grp { gap: 7px; padding: 0 5px; flex: 0 1 auto; justify-content: flex-start; }
+  .hud-top .tl-main { flex-basis: auto; border-bottom: none; }
+  .hud-top .tl-orbit, .hud-top .tl-veh { border-left: 1px solid rgba(255, 255, 255, 0.08) !important; }
+  .hud-top b, .hud-top .tl-main b { font-size: 11px; }
+  .hud-top b i { display: none; }
+  .hud-top .ic { width: 10px; height: 10px; }
+  .hud-top .tl-orbit .pe, .hud-top .tl-veh .thr, .hud-top .tl-veh .g { display: none !important; }
+  .hud-tr { top: calc(var(--safe-t) + 40px); left: auto; right: calc(var(--safe-r) + 8px); flex-direction: column; align-items: flex-end; max-width: none; }
+  .hud-tr .warp { flex-direction: column; height: auto; }
+  .btn.stage { right: calc(var(--safe-r) + 8px); bottom: calc(var(--safe-b) + 200px); width: 60px; height: 60px; }
+  .throttle { height: 150px; }
+  .toast { top: calc(var(--safe-t) + 42px); }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .hud-top { max-width: calc(100vw - var(--safe-l) - var(--safe-r) - 260px); height: 28px; }
+  .hud-top b, .hud-top .tl-main b { font-size: 11.5px; }
+  .dock { flex-direction: row; max-height: none; overflow: visible; }
+  .dock-sec + .dock-sec { border-top: none; border-left: 1px solid rgba(255, 255, 255, 0.10); padding-top: 0; margin-top: 0; padding-left: 3px; margin-left: 3px; }
+  .dock-body .btn.ic { width: 34px; height: 34px; }
+  .steer { width: 46px; height: 46px; }
+  .throttle { height: 130px; }
+  .btn.stage { width: 56px; height: 56px; right: calc(var(--safe-r) + 100px); }
+}
+.btn.ic.stage { position: absolute; border-radius: 50%; }
+.throttle .pct { top: auto; bottom: 6px; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+/* Landscape: short screen, so the rail wraps into columns of 4 (2 columns for up to 8 buttons),
+   sitting above the collapse toggle with no overflow. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .dock-wrap .dock { display: grid; grid-auto-flow: column; grid-template-rows: repeat(4, 34px); grid-auto-columns: 34px; gap: 3px; padding: 4px;
+    max-height: none; overflow: visible; }
+  .dock-sec, .dock-body { display: contents; }
+  .dock-sec + .dock-sec { border-left: none; padding-left: 0; margin-left: 0; }
+}
