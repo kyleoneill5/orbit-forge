@@ -409,7 +409,7 @@ function startFlight() {
   state.paused = false;
   state.auto = false;
   state.recover = false;
-  state.zoom = 1;
+  state.zoom = 1; state.zoomT = null;
   state.flownOnce = false;
   state.pan = { x: 0, y: 0 };
   state.mapZoom = 1;
@@ -551,7 +551,7 @@ function cmd(c) { state.sim?.commands.push(c); }
 function zoomBy(k) {
   if (state.screen === 'map') state.mapZoom = Math.max(0.05, Math.min(400, state.mapZoom / k));
   else if (state.screen === 'builder') state.buildZoom = Math.max(0.3, Math.min(6, (state.buildZoom || 1) / k));
-  else state.zoom = Math.max(0.12, Math.min(30000, state.zoom * k));
+  else state.zoomT = Math.max(0.12, Math.min(30000, (state.zoomT || state.zoom) * k)); // eased in frame()
 }
 function toggleMap() {
   if (!state.sim) return;
@@ -721,7 +721,7 @@ window.addEventListener('keydown', (e) => {
     case 'Comma': cmd('warp-'); break;
     case 'Equal': case 'NumpadAdd': zoomBy(1 / 1.35); break;
     case 'Minus': case 'NumpadSubtract': zoomBy(1.35); break;
-    case 'KeyC': state.pan = { x: 0, y: 0 }; state.zoom = 1; break;
+    case 'KeyC': state.pan = { x: 0, y: 0 }; state.zoom = 1; state.zoomT = null; break;
     case 'KeyP': case 'Escape': if (state.paused) { document.querySelector('[data-overlay="pause"]')?.remove(); state.paused = false; } else showPause(); break;
     default: break;
   }
@@ -770,7 +770,7 @@ canvas.addEventListener('pointerdown', (e) => {
     canvasGesture.startZoom = state.screen === 'map' ? state.mapZoom : state.screen === 'builder' ? (state.buildZoom || 1) : state.zoom;
   }
   const now = performance.now();
-  if (now - canvasGesture.lastTap < 300 && (state.screen === 'flight' || state.screen === 'map')) { state.pan = { x: 0, y: 0 }; state.mapPan = { x: 0, y: 0 }; state.zoom = 1; state.mapZoom = 1; }
+  if (now - canvasGesture.lastTap < 300 && (state.screen === 'flight' || state.screen === 'map')) { state.pan = { x: 0, y: 0 }; state.mapPan = { x: 0, y: 0 }; state.zoom = 1; state.zoomT = null; state.mapZoom = 1; }
   canvasGesture.lastTap = now;
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -785,7 +785,7 @@ canvas.addEventListener('pointermove', (e) => {
     const k = canvasGesture.startDist / Math.max(1, d);
     if (state.screen === 'map') state.mapZoom = Math.max(0.05, Math.min(400, canvasGesture.startZoom / k));
     else if (state.screen === 'builder') state.buildZoom = Math.max(0.3, Math.min(6, canvasGesture.startZoom / k));
-    else state.zoom = Math.max(0.12, Math.min(30000, canvasGesture.startZoom * k));
+    else { state.zoomT = null; state.zoom = Math.max(0.12, Math.min(30000, canvasGesture.startZoom * k)); }
   } else if (canvasGesture.pts.size === 1 && (state.screen === 'flight' || state.screen === 'map')) {
     const s = renderer.view.s;
     if (state.screen === 'map') {
@@ -854,6 +854,11 @@ function frame(now) {
   const dt = Math.min(0.1, (now - (frame.last || now)) / 1000);
   frame.last = now;
   state.t += dt;
+  if (state.zoomT) { // smooth zoom steps (log-space ease)
+    const lz = Math.log(state.zoom), lt = Math.log(state.zoomT);
+    state.zoom = Math.exp(lz + (lt - lz) * Math.min(1, dt * 12));
+    if (Math.abs(lt - lz) < 0.004) { state.zoom = state.zoomT; state.zoomT = null; }
+  }
   const sim = state.sim;
   if ((state.screen === 'flight' || state.screen === 'map') && sim) {
     if (!state.paused) {
